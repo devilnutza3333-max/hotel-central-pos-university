@@ -121,6 +121,9 @@ try{
   const login=await post("/api/auth/login",{username:"0812345670",password:student.body.password});
   assert.equal(login.status,200);
   const studentCookie=cookie(login);
+  const studentAccount=(await scope("team")).body.users.find(u=>u.email==="0812345670@local.pos");
+  assert.ok(studentAccount?.id,"Find registered student ID from server roster");
+  const studentUserId=studentAccount.id;
   const denyTeam=await scope("team",studentCookie);
   assert.equal(denyTeam.status,403,"Student must not see manager's user list");
   for(const name of ["dashboard","duty","host","tables","finance","kitchen","bar","delivery","menu","costing","inventory","stock_count","operations","readiness","audit"]){
@@ -135,14 +138,14 @@ try{
   // Exercise primary UI-connected business actions on local test data only.
   const day=new Intl.DateTimeFormat("en-CA",{timeZone:"Asia/Bangkok",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());
   await act("openDutyShift",{label:"Audit Shift",serviceDate:day});
-  await act("assignDutyStation",{userId:student.body.userId,station:"host"});
+  await act("assignDutyStation",{userId:studentUserId,station:"host"});
   await act("checkInDuty",{},studentCookie);
   console.log("WORKFLOW duty PASS: assign -> student check in");
 
   const visit=await act("createGuestVisit",{visitType:"walk_in",customerName:"Local Test Guest",guestCount:2});
-  assert.ok(visit.body?.visitId,"Guest visit ID returned");
+  assert.ok(visit.body?.guestVisitId,"Guest visit ID returned");
   const guests=await scope("host");
-  assert.ok(guests.body?.guestVisits?.some(v=>v.id===visit.body.visitId),"Host can see guest visit");
+  assert.ok(guests.body?.guestVisits?.some(v=>v.id===visit.body.guestVisitId),"Host can see guest visit");
   console.log("WORKFLOW host PASS: register guest -> appears in visitor screen");
 
   const menu=await act("createMenu",{name:"Local QA Dish",category:"อาหารจานเดียว",description:"Only audit D1",price:180});
@@ -177,7 +180,7 @@ try{
   const updatedTable=(await scope("table_qr")).body.tables.find(v=>v.id===table.id);
   assert.notEqual(updatedTable.publicToken,table.publicToken,"New table QR rotates token");
   const oldQr=await call("/api/table-order?token="+table.publicToken);
-  assert.equal(oldQr.status,400,"Stale QR tokens invalidated");
+  assert.equal(oldQr.status,404,"Stale QR tokens invalidated");
   console.log("WORKFLOW table_qr PASS: customer API + token rotation");
 
   const seatedTable=(await scope("tables")).body.tables.find(v=>v.status==="available");
@@ -224,12 +227,12 @@ try{
   assert.equal(operations.status,200);
   console.log("WORKFLOW audit/operations PASS: log history and operations loaded");
 
-  const changed=await act("setRole",{userId:student.body.userId,role:"manager"});
+  const changed=await act("setRole",{userId:studentUserId,role:"manager"});
   assert.equal(changed.body?.ok,true);
-  assert.equal((await scope("team")).body.users.find(u=>u.id===student.body.userId)?.role,"manager");
+  assert.equal((await scope("team")).body.users.find(u=>u.id===studentUserId)?.role,"manager");
   const traineeDenied=await scope("team",studentCookie);
   assert.equal(traineeDenied.status,403);
-  await act("setRole",{userId:student.body.userId,role:"student"});
+  await act("setRole",{userId:studentUserId,role:"student"});
   console.log("WORKFLOW team PASS: owner grants/revokes manager while trainee denied account roster");
 
   const publicDelivery=await call("/api/delivery");
