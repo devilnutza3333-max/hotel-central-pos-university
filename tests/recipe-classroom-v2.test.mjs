@@ -31,7 +31,7 @@ test("batch recipes persist steps and yield, while order stock deduction uses ex
   assert.match(panel,/ขั้นตอนการทำ/);
   assert.match(panel,/เป้าหมาย Food Cost/);
   assert.match(e2e,/pork\.id\)\?\.quantity,200/);
-  assert.match(e2e,/per-serving food cost/i);
+  assert.match(e2e,/per-serve food cost/i);
 });
 test("incomplete costs never display fake zero profits; cellphone typography remains legible",()=>{
   assert.match(panel,/priced \? baht\(grossProfit\) : "—"/);
