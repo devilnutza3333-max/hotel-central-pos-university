@@ -26,7 +26,10 @@ async function call(url,options={}){
   // change; this non-production test harness retries that *specific* 503
   // before a route can be invoked. Never retry actual application errors.
   for(let attempt=0;attempt<8;attempt++){
-    const res=await fetch(BASE+url,{...options,signal:AbortSignal.timeout(20000)});
+    let res;
+    try {res=await fetch(BASE+url,{...options,signal:AbortSignal.timeout(20000)});}
+    catch(error){throw new Error("Local worker request failed for "+url+": "+(error instanceof Error?error.message:String(error)));}
+
     const raw=await res.text();
     if(res.status===503 && raw.includes("Your worker restarted mid-request") && attempt<7){
       await sleep(450+attempt*250);
@@ -74,6 +77,12 @@ try{
     await sleep(1000);
   }
   assert.ok(ready,"local POS Worker did not start: "+logs.slice(-1200));
+
+  // Warm the backup module before the long integrated route sequence.
+  // This validates the same controller access on an isolated LOCAL D1.
+  const localRootCookie="hotel_pos_session="+rootToken;
+  const backupWarmup=await call("/api/backup?mode=summary",{headers:{cookie:localRootCookie}});
+  assert.equal(backupWarmup.status,200,"Initial local backup route warmup: "+backupWarmup.raw.slice(0,240));
 
   let response=await post("/api/auth/register",{memberType:"student",program:"Creative Food",yearLevel:"2",phone:"0812345670"});
   assert.equal(response.status,201,"Student registration: "+response.raw.slice(0,400));
