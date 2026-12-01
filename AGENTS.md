@@ -36,7 +36,7 @@ Maintain and incrementally improve the **existing** Hotel Central POS for univer
 2. State acceptance criteria, permission/PII effects, data migrations, rollback and testing plan.
 3. Edit only a non-production feature branch based on the current deployment source; preserve existing features and mobile-first layouts.
 4. Prefer minimal patches and Cloudflare Free-compatible CPU, query count and storage patterns.
-5. Run `node scripts/agent-readiness.mjs`; `node --test tests/*.test.mjs`; `pnpm exec tsc --noEmit`; `pnpm run build`. Use an **isolated local D1** for registration/role/order tests.
+5. Run `node scripts/agent-readiness.mjs`; unit tests **excluding** the legacy build-dependent `tests/static-spa-build.test.mjs`; `pnpm exec tsc --noEmit`; `pnpm run build`; and `node scripts/test-pos-registration-local.mjs` with **isolated local D1**. Do not run the legacy static SPA test until its old D1-ID assertions and prerequisites are repaired in a separately reviewed task.
 6. When proposing live changes, open a **draft** PR targeting the live deployment source branch, not an automatic merge.
 7. Report what passed, failed, and was not verified. Build success alone does not demonstrate real payments or 200 orders/day.
 8. Escalate ambiguous account/production operations for approval; never work around a missing approval or access control.

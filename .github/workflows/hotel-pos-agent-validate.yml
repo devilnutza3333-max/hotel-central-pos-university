@@ -23,8 +23,10 @@ jobs:
           node-version: "22"
       - name: Audit Agent scope and Cloudflare configuration (no remote writes)
         run: node scripts/agent-readiness.mjs
-      - name: Run existing role, security, performance and POS regression tests
-        run: node --test tests/*.test.mjs
+      - name: Run independent role, security, performance and POS regression tests
+        # Legacy static-spa-build.test.mjs requires a DIFFERENT static SPA build
+        # and still asserts an obsolete D1 ID. Audit it separately.
+        run: node --test $(find tests -maxdepth 1 -name '*.test.mjs' ! -name 'static-spa-build.test.mjs' | sort)
       - uses: pnpm/action-setup@v4
         with:
           version: "11.25.0"
@@ -34,6 +36,8 @@ jobs:
         run: pnpm exec tsc --noEmit
       - name: Build locally only - DO NOT DEPLOY
         run: pnpm run build
+      - name: End-to-end student login, teacher approval, controller and role safety in isolated LOCAL D1
+        run: node scripts/test-pos-registration-local.mjs
   public-read-only-smoke:
     runs-on: ubuntu-latest
     timeout-minutes: 5

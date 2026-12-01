@@ -28,6 +28,7 @@
 | `.github/workflows/prepare-cloudflare.yml` อ้าง ID เก่า และมีสิทธิ์ commit ไป `main` | เสี่ยงเปลี่ยน config โดยไม่ตั้งใจ | ไม่สั่งรัน; ตรวจสิทธิ์/trigger ก่อนเปลี่ยน |
 | `.github/workflows/production-smoke.yml` อ้างโดเมน `markparametbubchaiya.workers.dev` | ผล Smoke ไม่สะท้อน Worker ที่ใช้ปัจจุบัน | วางแผนแก้ URL ใน PR แยก |
 | `.github/workflows/delivery-free-staging-200.yml` อ้างบัญชี/ทรัพยากร Stage เก่า | อาจใช้ staging ผิดแห่ง | ห้ามสั่งรันจนพิสูจน์ D1 ที่แยกจริง |
+| `tests/static-spa-build.test.mjs` และ `scripts/attach-spa-assets.mjs` อ้าง D1 ID เก่า | ไม่สามารถใช้ชุดทดสอบ Static SPA เดิมกับ Deploy Branch ปัจจุบันได้ | แยกออกจาก CI Agent และทำ PR แก้ Legacy Build ภายหลัง |
 | `README.md` มีส่วนเนื้อหา starter ไม่ตรงกับระบบจริง | Agent อาจใช้คู่มือผิด | ยึดโค้ด/AGENTS.md และจัดทำ README ใหม่เมื่ออนุมัติ |
 
 ## 4. สถานะการยืนยันแบบสด

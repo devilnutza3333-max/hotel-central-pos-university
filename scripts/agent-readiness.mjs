@@ -33,6 +33,10 @@ for(const file of [".github/workflows/cloudflare-deploy.yml",".github/workflows/
   if(fs.existsSync(file) && read(file).includes("bf87916e-6755-4a4b-8916-ad7a709c573b"))
     warnings.push(file+" still references the OLD D1 UUID: do not execute");
 }
+for(const file of ["scripts/attach-spa-assets.mjs","tests/static-spa-build.test.mjs"]){
+  if(fs.existsSync(file) && read(file).includes("bf87916e-6755-4a4b-8916-ad7a709c573b"))
+    warnings.push(file+" contains an outdated D1 ID; quarantine the legacy static SPA path until separately reviewed");
+}
 if(fs.existsSync(".github/workflows/production-smoke.yml") && read(".github/workflows/production-smoke.yml").includes("markparametbubchaiya.workers.dev"))
   warnings.push("production-smoke.yml points to a historical Worker subdomain");
 console.log("Agent source:",process.env.GITHUB_REF_NAME||"local checkout");
