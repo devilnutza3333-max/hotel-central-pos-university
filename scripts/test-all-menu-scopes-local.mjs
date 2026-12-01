@@ -212,8 +212,8 @@ try{
   assert.ok(counted.body.stockCountSessions.some(v=>v.id===count.body.sessionId));
   console.log("WORKFLOW stock_count PASS: start count -> appears in list");
 
-  const ready=await act("runReadinessCheck",{});
-  assert.equal(ready.body?.ok,true);
+  const readinessResult=await act("runReadinessCheck",{});
+  assert.equal(readinessResult.body?.ok,true);
   const checks=(await scope("readiness")).body.readinessRuns;
   assert.ok(checks.length>0,"Readiness report persists");
   console.log("WORKFLOW readiness PASS: run check -> read report");

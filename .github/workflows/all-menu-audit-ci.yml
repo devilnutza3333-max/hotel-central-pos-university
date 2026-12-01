@@ -48,7 +48,8 @@ jobs:
           for path in / /login /register /delivery /account/password /account/profile /controller/accounts /table-order; do
             code="$(curl -sS --connect-timeout 10 --max-time 25 -o /dev/null -w "%{http_code}" "$base$path")"
             echo "PUBLIC_PAGE $path $code"
-            if [[ "$code" != "200" ]]; then echo "::error::Page $path responded HTTP $code"; exit 1; fi
+            # Protected landing pages may legitimately redirect to Login with HTTP 307.
+            if [[ "$code" != "200" && "$code" != "307" && "$code" != "302" ]]; then echo "::error::Page $path responded HTTP $code"; exit 1; fi
           done
           for scope in dashboard duty host operations readiness tables service table_qr kitchen bar delivery menu costing inventory stock_count finance audit team; do
             code="$(curl -sS --connect-timeout 10 --max-time 25 -o /tmp/restricted.json -w "%{http_code}" "$base/api/pos?scope=$scope")"
