@@ -146,7 +146,11 @@ try{
   assert.ok(visit.body?.guestVisitId,"Guest visit ID returned");
   const guests=await scope("host");
   assert.ok(guests.body?.guestVisits?.some(v=>v.id===visit.body.guestVisitId),"Host can see guest visit");
-  console.log("WORKFLOW host PASS: register guest -> appears in visitor screen");
+  const guestTable=guests.body.tables.find(t=>t.status==="available" && t.seats>=2);
+  assert.ok(guestTable?.id);
+  await act("seatGuestVisit",{guestVisitId:visit.body.guestVisitId,tableId:guestTable.id});
+  assert.equal((await scope("host")).body.guestVisits.find(g=>g.id===visit.body.guestVisitId)?.status,"seated");
+  console.log("WORKFLOW host PASS: register guest -> seat at table -> status changes");
 
   const menu=await act("createMenu",{name:"Local QA Dish",category:"อาหารจานเดียว",description:"Only audit D1",price:180});
   assert.ok(Number.isInteger(menu.body?.menuItemId));
@@ -207,13 +211,44 @@ try{
   const finance=await scope("finance");
   assert.equal(finance.status,200);
   assert.equal(finance.body.shifts.find(v=>v.status==="open")?.openingCash,30000);
-  console.log("WORKFLOW finance PASS: open shift, cash movement, balance read");
+  // Complete kitchen workflow and payment/receipt on disposable D1 only.
+  const queued=(await scope("kitchen")).body.printQueueJobs.filter(job=>job.orderId===order.body.orderId);
+  assert.ok(queued.length>0,"Sending to kitchen creates queue entries");
+  const departments=[...new Set(queued.map(job=>job.department))];
+  for(const status of ["preparing","ready","served"]){
+    await act("setDepartmentStatus",{orderId:order.body.orderId,departments,status});
+  }
+  assert.equal((await scope("tables")).body.orders.find(v=>v.id===order.body.orderId)?.status,"served");
+  await act("recordPrint",{documentType:"kitchen",orderId:order.body.orderId,departments});
+  await act("settleOrder",{
+    orderId:order.body.orderId,confirmed:true,payments:[{method:"cash",amount:180}],amountTendered:200,
+  });
+  const paid=(await scope("finance")).body.orders.find(v=>v.id===order.body.orderId);
+  assert.equal(paid?.status,"paid");
+  assert.ok(paid?.receiptNumber,"Receipt number created");
+  const stockAfterPay=(await scope("inventory")).body.inventory.find(v=>v.id===ingredient.id);
+  assert.equal(stockAfterPay.currentStock,1550,"Stock deducted 0.2kg for one sold portion");
+  await act("recordPrint",{documentType:"receipt",orderId:order.body.orderId});
+  console.log("WORKFLOW kitchen/finance PASS: status progression -> cash payment -> receipt -> stock deduction");
+
+  const close=await act("closeShift",{closingCash:580,note:"LOCAL QA shift close"});
+  assert.equal(close.body.ok,true);
+  console.log("WORKFLOW finance PASS: open shift, cash movement, payment, close shift");
 
   const count=await act("createDailyStockCount",{serviceDate:day});
   assert.ok(count.body?.sessionId,"Stock count creates a session");
   const counted=await scope("stock_count");
   assert.ok(counted.body.stockCountSessions.some(v=>v.id===count.body.sessionId));
-  console.log("WORKFLOW stock_count PASS: start count -> appears in list");
+  const countLines=counted.body.stockCountLines.filter(l=>l.sessionId===count.body.sessionId);
+  assert.ok(countLines.length>0);
+  await act("saveStockCountLines",{sessionId:count.body.sessionId,lines:countLines.map(l=>({
+    inventoryItemId:l.inventoryItemId,
+    countedQuantity:(l.snapshotStock/1000),reason:"",  // No variance on disposable D1.
+  }))});
+  await act("submitDailyStockCount",{sessionId:count.body.sessionId,note:"QA local count"});
+  await act("approveDailyStockCount",{sessionId:count.body.sessionId});
+  assert.equal((await scope("stock_count")).body.stockCountSessions.find(x=>x.id===count.body.sessionId)?.status,"approved");
+  console.log("WORKFLOW stock_count PASS: start -> save -> submit -> approve");
 
   const readinessResult=await act("runReadinessCheck",{});
   assert.equal(readinessResult.body?.ok,true);
@@ -225,7 +260,12 @@ try{
   assert.ok(audit.body.logs.length>0,"Audit panel must include action history");
   const operations=await scope("operations");
   assert.equal(operations.status,200);
-  console.log("WORKFLOW audit/operations PASS: log history and operations loaded");
+  await act("setPrinterSettings",{paperWidth:58,categoryDepartments:{"อาหารจานเดียว":departments[0]}});
+  assert.equal((await scope("operations")).body.printerSettings.paperWidth,58,"Printer settings persisted");
+  const openingChecks=["staff","kitchen","bar","stock","cash","printer"].map(key=>({key,label:key,detail:"QA only",completed:true}));
+  await act("completeOpeningChecklist",{serviceDate:day,checks:openingChecks});
+  assert.ok((await scope("operations")).body.openingClosingRuns.length>0,"Opening checklist saved");
+  console.log("WORKFLOW audit/operations PASS: audit log, printer settings and opening checklist");
 
   const changed=await act("setRole",{userId:studentUserId,role:"manager"});
   assert.equal(changed.body?.ok,true);
