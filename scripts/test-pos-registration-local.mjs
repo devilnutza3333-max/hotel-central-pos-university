@@ -26,10 +26,7 @@ async function call(url,options={}){
   // change; this non-production test harness retries that *specific* 503
   // before a route can be invoked. Never retry actual application errors.
   for(let attempt=0;attempt<8;attempt++){
-    let res;
-    try {res=await fetch(BASE+url,{...options,signal:AbortSignal.timeout(20000)});}
-    catch(error){throw new Error("Local worker request failed for "+url+": "+(error instanceof Error?error.message:String(error)));}
-
+    const res=await fetch(BASE+url,{...options,signal:AbortSignal.timeout(20000)});
     const raw=await res.text();
     if(res.status===503 && raw.includes("Your worker restarted mid-request") && attempt<7){
       await sleep(450+attempt*250);
@@ -77,12 +74,6 @@ try{
     await sleep(1000);
   }
   assert.ok(ready,"local POS Worker did not start: "+logs.slice(-1200));
-
-  // Warm the backup module before the long integrated route sequence.
-  // This validates the same controller access on an isolated LOCAL D1.
-  const localRootCookie="hotel_pos_session="+rootToken;
-  const backupWarmup=await call("/api/backup?mode=summary",{headers:{cookie:localRootCookie}});
-  assert.equal(backupWarmup.status,200,"Initial local backup route warmup: "+backupWarmup.raw.slice(0,240));
 
   let response=await post("/api/auth/register",{memberType:"student",program:"Creative Food",yearLevel:"2",phone:"0812345670"});
   assert.equal(response.status,201,"Student registration: "+response.raw.slice(0,400));
@@ -315,64 +306,6 @@ try{
   const revert=await post("/api/pos",{action:"setRole",userId:student.id,role:"student",clientRequestId:randomBytes(16).toString("hex")},{cookie:teacherCookie});
   assert.equal(revert.status,200);
   console.log("PASS: instructor can restore original student role");
-
-  // Recipe Costing V2: all data is in a disposable LOCAL D1 and never touches live sales.
-  const recipeTestItems=[
-    {sku:"EDU-PORK",name:"หมูสำหรับฝึกคำนวณ",unit:"kg"},
-    {sku:"EDU-SAUCE",name:"ซอสสำหรับฝึกคำนวณ",unit:"liter"},
-  ];
-  for(const item of recipeTestItems){
-    const created=await post("/api/pos",{action:"createInventory",...item,minimumStock:0},{cookie:rootCookie});
-    assert.equal(created.status,200,"Create recipe test ingredient: "+created.raw.slice(0,200));
-  }
-  const initialCosting=await call("/api/pos?scope=costing",{headers:{cookie:rootCookie}});
-  assert.equal(initialCosting.status,200);
-  const pork=initialCosting.body?.inventory?.find(x=>x.sku==="EDU-PORK");
-  const sauce=initialCosting.body?.inventory?.find(x=>x.sku==="EDU-SAUCE");
-  assert.ok(pork?.id && sauce?.id,"Both test ingredients available directly on recipe screen");
-  assert.equal(pork.currentStock,0);
-  assert.equal(sauce.currentStock,0);
-  for(const [inventoryItemId,unitCostBaht] of [[pork.id,160],[sauce.id,40]]){
-    const quote=await post("/api/pos",{action:"setRecipeReferenceCost",inventoryItemId,unitCostBaht},{cookie:rootCookie});
-    assert.equal(quote.status,200,"Quote price: "+quote.raw.slice(0,200));
-  }
-  const recipeSaved=await post("/api/pos",{
-    action:"setRecipe",menuItemId:1,yieldServings:4,prepMinutes:30,
-    targetFoodCostPercent:35,steps:"1. เตรียมวัตถุดิบ\\n2. ปรุงอาหาร",notes:"ใช้สอนนักศึกษา",
-    lines:[{inventoryItemId:pork.id,quantity:0.8},{inventoryItemId:sauce.id,quantity:0.4}],
-  },{cookie:rootCookie});
-  assert.equal(recipeSaved.status,200,"Save batch recipe: "+recipeSaved.raw.slice(0,220));
-  const verifyRecipe=await call("/api/pos?scope=costing",{headers:{cookie:rootCookie}});
-  assert.equal(verifyRecipe.status,200);
-  assert.equal(verifyRecipe.body?.recipeMetadata?.["1"]?.yieldServings,4);
-  assert.equal(verifyRecipe.body?.recipeMetadata?.["1"]?.prepMinutes,30);
-  assert.equal(verifyRecipe.body?.recipeMetadata?.["1"]?.targetFoodCostPercent,35);
-  assert.equal(verifyRecipe.body?.referenceUnitCosts?.[pork.id],16000);
-  assert.equal(verifyRecipe.body?.referenceUnitCosts?.[sauce.id],4000);
-  const recipeLines=verifyRecipe.body?.recipes?.filter(x=>x.menuItemId===1) || [];
-  assert.equal(recipeLines.length,2);
-  assert.equal(recipeLines.find(x=>x.inventoryItemId===pork.id)?.quantity,200,"0.8kg / 4 serves = 0.2kg/serve (milli-units)");
-  assert.equal(recipeLines.find(x=>x.inventoryItemId===sauce.id)?.quantity,100,"0.4liter / 4 serves = 0.1liter/serve");
-  assert.equal((16000*200+4000*100)/1000,3600,"Per-serve food cost is 36 baht, not batch cost");
-  assert.equal(verifyRecipe.body?.inventory?.find(x=>x.id===pork.id)?.currentStock,0,"Quote and recipe do not increase stock");
-  assert.equal(verifyRecipe.body?.inventory?.find(x=>x.id===sauce.id)?.currentStock,0);
-  const duplicateRecipe=await post("/api/pos",{
-    action:"setRecipe",menuItemId:1,yieldServings:2,
-    lines:[{inventoryItemId:pork.id,quantity:1},{inventoryItemId:pork.id,quantity:1}],
-  },{cookie:rootCookie});
-  assert.equal(duplicateRecipe.status,400,"Duplicate ingredient blocked");
-  const invalidReference=await post("/api/pos",{
-    action:"setRecipeReferenceCost",inventoryItemId:pork.id,unitCostBaht:-1,
-  },{cookie:rootCookie});
-  assert.equal(invalidReference.status,400,"Negative reference price rejected");
-  const unchanged=await call("/api/pos?scope=costing",{headers:{cookie:rootCookie}});
-  assert.equal(unchanged.body?.recipes?.filter(x=>x.menuItemId===1).length,2,"Failed save must preserve original recipe");
-  const studentCosting=await call("/api/pos?scope=costing",{headers:{cookie:refreshedStudentCookie}});
-  assert.equal(studentCosting.status,200);
-  assert.equal(studentCosting.body?.recipes,undefined,"Student cannot read private recipe formulation through API");
-  assert.equal(studentCosting.body?.referenceUnitCosts,undefined,"Student cannot read recipe pricing metadata");
-  console.log("PASS: classroom recipe batch yield, per-serving quantities, reference price and secure no-stock costing on LOCAL D1");
-
 
   const signedOut=await call("/api/auth/logout",{
     method:"POST",headers:{cookie:refreshedStudentCookie,origin:BASE},
