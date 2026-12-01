@@ -1,114 +1,247 @@
 "use client";
 
 import { type FormEvent, useMemo, useState } from "react";
-import { AlertTriangle, Calculator, CheckCircle2, ChevronRight, CircleDollarSign, LoaderCircle, PackageSearch, Save, Search, UtensilsCrossed } from "lucide-react";
+import { AlertTriangle, BookOpen, Calculator, CheckCircle2, ChevronRight, CircleDollarSign, ClipboardList, PackagePlus, Plus, Save, Search, UtensilsCrossed } from "lucide-react";
 import type { InventoryItem, ManagedMenuItem, MenuRecipe } from "./management-panels";
 
-export type RecipeCostingAction = (body: {
-  action: "setRecipe";
-  menuItemId: number;
-  lines: Array<{ inventoryItemId: string; quantity: number }>;
-}) => Promise<boolean>;
+export type RecipeBatchMeta = {
+  yieldServings: number;
+  prepMinutes: number;
+  steps: string;
+  notes: string;
+  targetFoodCostPercent: number;
+};
 
 export type RecipeCostingPanelProps = {
   menus: ManagedMenuItem[];
   inventory: InventoryItem[];
   recipes: MenuRecipe[];
-  /** ต้นทุนล่าสุดเป็นสตางค์ต่อ 1 หน่วยหลักของวัตถุดิบ (กก./ลิตร/ชิ้น/แพ็ก) */
   latestUnitCosts: Record<string, number>;
+  referenceUnitCosts: Record<string, number>;
+  recipeMetadata: Record<string, RecipeBatchMeta>;
   working: boolean;
-  onAction: RecipeCostingAction;
+  onAction: (body: Record<string, unknown>) => Promise<boolean>;
 };
 
-const unitLabels: Record<InventoryItem["unit"], string> = { kg: "กก.", liter: "ลิตร", unit: "ชิ้น", pack: "แพ็ก" };
-const money = (value: number) => new Intl.NumberFormat("th-TH", { style: "currency", currency: "THB" }).format(value / 100);
-const quantity = (value: number) => new Intl.NumberFormat("th-TH", { maximumFractionDigits: 3 }).format(value / 1000);
+const units: Record<InventoryItem["unit"], string> = {
+  kg: "กก.", liter: "ลิตร", unit: "ชิ้น", pack: "แพ็ก",
+};
+const baht = (cents: number) => new Intl.NumberFormat("th-TH", {
+  style: "currency", currency: "THB",
+}).format(cents / 100);
+const amount = (milli: number) => new Intl.NumberFormat("th-TH", {
+  maximumFractionDigits: 3, minimumFractionDigits: 0,
+}).format(milli / 1000);
+const DEFAULT_META: RecipeBatchMeta = {
+  yieldServings: 1, prepMinutes: 0, steps: "", notes: "", targetFoodCostPercent: 35,
+};
 
-function recipeCost(lines: MenuRecipe[], latestUnitCosts: Record<string, number>) {
-  return Math.round(lines.reduce((sum, line) => sum + (latestUnitCosts[line.inventoryItemId] ?? 0) * line.quantity / 1000, 0));
-}
-
-export default function RecipeCostingPanel({ menus, inventory, recipes, latestUnitCosts, working, onAction }: RecipeCostingPanelProps) {
-  const activeMenus = useMemo(() => menus.filter((menu) => menu.active), [menus]);
-  const [selectedMenuId, setSelectedMenuId] = useState<number | null>(activeMenus[0]?.id ?? null);
+export default function RecipeCostingPanel({
+  menus, inventory, recipes, latestUnitCosts, referenceUnitCosts, recipeMetadata, working, onAction,
+}: RecipeCostingPanelProps) {
+  const activeMenus = useMemo(() => menus.filter((item) => item.active), [menus]);
+  const [menuId, setMenuId] = useState<number | null>(activeMenus[0]?.id ?? null);
   const [query, setQuery] = useState("");
-  const [onlyIncomplete, setOnlyIncomplete] = useState(false);
-  const [values, setValues] = useState<Record<string, string>>({});
+  const [showIncomplete, setShowIncomplete] = useState(false);
   const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState<Record<string, string>>({});
+  const [yieldServings, setYieldServings] = useState("1");
+  const [prepMinutes, setPrepMinutes] = useState("0");
+  const [targetPercent, setTargetPercent] = useState("35");
+  const [steps, setSteps] = useState("");
+  const [notes, setNotes] = useState("");
+  const [ingredientName, setIngredientName] = useState("");
+  const [ingredientSku, setIngredientSku] = useState("");
+  const [ingredientUnit, setIngredientUnit] = useState<InventoryItem["unit"]>("kg");
+  const [priceItem, setPriceItem] = useState("");
+  const [priceBaht, setPriceBaht] = useState("");
   const [message, setMessage] = useState("");
+  const [error, setError] = useState("");
+  const stock = useMemo(() => inventory.filter((item) => item.active), [inventory]);
   const itemById = useMemo(() => new Map(inventory.map((item) => [item.id, item])), [inventory]);
-  const selectedMenu = activeMenus.find((menu) => menu.id === selectedMenuId) ?? activeMenus[0] ?? null;
-  const selectedLines = selectedMenu ? recipes.filter((line) => line.menuItemId === selectedMenu.id) : [];
-  const selectedCost = recipeCost(selectedLines, latestUnitCosts);
-  const grossProfit = selectedMenu ? selectedMenu.price - selectedCost : 0;
-  const foodCostPercent = selectedMenu?.price ? selectedCost / selectedMenu.price * 100 : 0;
-  const menusWithRecipes = new Set(recipes.map((line) => line.menuItemId));
-  const menusWithKnownCost = new Set(recipes.filter((line) => (latestUnitCosts[line.inventoryItemId] ?? 0) > 0).map((line) => line.menuItemId));
-  const filteredMenus = activeMenus.filter((menu) => {
-    const matches = `${menu.name} ${menu.category}`.toLocaleLowerCase("th").includes(query.trim().toLocaleLowerCase("th"));
-    return matches && (!onlyIncomplete || !menusWithRecipes.has(menu.id));
-  });
+  const selected = activeMenus.find((item) => item.id === menuId) ?? activeMenus[0] ?? null;
+  const selectedLines = selected ? recipes.filter((line) => line.menuItemId === selected.id) : [];
+  const metadata = (selected ? recipeMetadata?.[String(selected.id)] : undefined) ?? DEFAULT_META;
+  const completed = new Set(recipes.map((line) => line.menuItemId));
+  const filtered = activeMenus.filter((item) =>
+    (item.name + " " + item.category).toLocaleLowerCase("th").includes(query.trim().toLocaleLowerCase("th")) &&
+    (!showIncomplete || !completed.has(item.id)));
+  const servings = Number(yieldServings);
+  const displayLines = editing
+    ? Object.entries(draft).filter(([, raw]) => Number(raw) > 0 && Number.isFinite(Number(raw))).map(([inventoryItemId, raw]) => ({
+      id: inventoryItemId, inventoryItemId, quantity: Math.round(Number(raw) * 1000 / (servings > 0 ? servings : 1)),
+    }))
+    : selectedLines;
+  const costFor = (inventoryItemId: string) => {
+    const purchased = latestUnitCosts?.[inventoryItemId] ?? 0;
+    return purchased > 0 ? purchased : (referenceUnitCosts?.[inventoryItemId] ?? 0);
+  };
+  const priced = displayLines.length > 0 && displayLines.every((line) => costFor(line.inventoryItemId) > 0);
+  const missing = displayLines.filter((line) => costFor(line.inventoryItemId) <= 0);
+  const total = displayLines.reduce((sum, line) => sum + Math.round(costFor(line.inventoryItemId) * line.quantity / 1000), 0);
+  const grossProfit = selected ? selected.price - total : 0;
+  const foodCost = selected && selected.price > 0 ? 100 * total / selected.price : 0;
+  const target = editing ? Number(targetPercent) : metadata.targetFoodCostPercent;
+  const suggestedPrice = priced && target >= 5 && target <= 80 ? Math.ceil(total / (target / 100) / 100) * 100 : 0;
 
-  function chooseMenu(menuId: number) {
-    setSelectedMenuId(menuId);
-    setEditing(false);
-    setValues({});
-    setMessage("");
+  function changeMenu(id: number) {
+    setMenuId(id); setEditing(false); setDraft({}); setMessage(""); setError("");
   }
-
-  function startEditing() {
-    if (!selectedMenu) return;
-    const nextValues: Record<string, string> = {};
-    for (const line of selectedLines) nextValues[line.inventoryItemId] = String(line.quantity / 1000);
-    setValues(nextValues);
-    setMessage("");
-    setEditing(true);
+  function beginEdit() {
+    if (!selected) return;
+    const saved = recipeMetadata?.[String(selected.id)] ?? DEFAULT_META;
+    const values: Record<string, string> = {};
+    for (const line of selectedLines) values[line.inventoryItemId] = String(Number((line.quantity / 1000 * saved.yieldServings).toFixed(3)));
+    setDraft(values);
+    setYieldServings(String(saved.yieldServings));
+    setPrepMinutes(String(saved.prepMinutes));
+    setTargetPercent(String(saved.targetFoodCostPercent));
+    setSteps(saved.steps); setNotes(saved.notes);
+    setEditing(true); setMessage(""); setError("");
   }
-
-  async function save(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!selectedMenu) return;
-    const lines = Object.entries(values)
-      .map(([inventoryItemId, raw]) => ({ inventoryItemId, quantity: Number(raw) }))
-      .filter((line) => Number.isFinite(line.quantity) && line.quantity > 0);
-    if (!lines.length) {
-      setMessage("กรุณาระบุวัตถุดิบอย่างน้อย 1 รายการ");
-      return;
+  async function saveRecipe() {
+    setError(""); setMessage("");
+    if (!selected) return;
+    const servingsCount = Number(yieldServings);
+    if (!Number.isInteger(servingsCount) || servingsCount < 1 || servingsCount > 200) {
+      setError("จำนวนที่ผลิตได้ต้องเป็นจำนวนเต็ม 1–200 เสิร์ฟ"); return;
     }
-    if (await onAction({ action: "setRecipe", menuItemId: selectedMenu.id, lines })) {
-      setEditing(false);
-      setMessage("บันทึกสูตรและปรับต้นทุนต่อจานเรียบร้อยแล้ว");
+    const lines = Object.entries(draft).filter(([, raw]) => Number(raw) > 0 && Number.isFinite(Number(raw)))
+      .map(([inventoryItemId, raw]) => ({ inventoryItemId, quantity: Number(raw) }));
+    if (!lines.length) { setError("กรุณาเลือกวัตถุดิบและระบุปริมาณอย่างน้อย 1 รายการ"); return; }
+    if (!Number.isInteger(Number(prepMinutes)) || Number(prepMinutes) < 0 || Number(prepMinutes) > 1440) {
+      setError("เวลาเตรียม/ปรุงต้องเป็นจำนวนนาที 0–1,440"); return;
+    }
+    if (!Number.isFinite(Number(targetPercent)) || Number(targetPercent) < 5 || Number(targetPercent) > 80) {
+      setError("เป้าหมาย Food Cost ต้องอยู่ระหว่าง 5–80%"); return;
+    }
+    if (await onAction({
+      action: "setRecipe", menuItemId: selected.id, lines,
+      yieldServings: servingsCount, prepMinutes: Number(prepMinutes),
+      targetFoodCostPercent: Number(targetPercent),
+      steps: steps.trim(), notes: notes.trim(),
+    })) {
+      setEditing(false); setMessage("บันทึกสูตรสำเร็จ ปริมาณต่อจานพร้อมใช้ตัดสต๊อกเมื่อขายแล้ว");
+    }
+  }
+  async function createIngredient(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault(); setError(""); setMessage("");
+    const sku = ingredientSku.trim().toUpperCase();
+    const name = ingredientName.trim();
+    if (!sku || name.length < 2) { setError("กรุณาระบุรหัสและชื่อวัตถุดิบ"); return; }
+    if (await onAction({ action: "createInventory", sku, name, unit: ingredientUnit, minimumStock: 0 })) {
+      setIngredientSku(""); setIngredientName("");
+      setMessage("เพิ่มวัตถุดิบแล้ว เลือกปริมาณในสูตรด้านบน และกำหนดราคาทุนอ้างอิงด้านล่าง");
+    }
+  }
+  async function saveReferencePrice(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault(); setError(""); setMessage("");
+    if (!priceItem || !Number.isFinite(Number(priceBaht)) || Number(priceBaht) <= 0 || Number(priceBaht) > 100000) {
+      setError("เลือกวัตถุดิบและระบุราคาต่อหน่วยเป็นบาท (มากกว่า 0)"); return;
+    }
+    if (await onAction({
+      action: "setRecipeReferenceCost", inventoryItemId: priceItem, unitCostBaht: Number(priceBaht),
+    })) {
+      setPriceBaht(""); setMessage("บันทึกราคาอ้างอิงแล้ว ไม่ได้เพิ่มสต๊อกหรือสร้างรายการซื้อจริง");
     }
   }
 
-  const missingCostLines = selectedLines.filter((line) => !(latestUnitCosts[line.inventoryItemId] > 0));
-
-  return <div className="recipe-cost-page">
-    <style>{`
-      .recipe-cost-page{display:grid;grid-template-columns:minmax(250px,.72fr) minmax(480px,1.45fr);gap:13px;align-items:start}.recipe-cost-page *{box-sizing:border-box}.recipe-menu-panel,.recipe-detail-panel{border:1px solid #dce7e4;border-radius:14px;background:#fff;box-shadow:0 5px 22px #183c3409}.recipe-menu-panel{padding:13px;position:sticky;top:12px}.recipe-cost-heading{display:flex;align-items:center;justify-content:space-between;gap:8px}.recipe-cost-heading h3{margin:2px 0;font-size:14px}.recipe-cost-heading>span{padding:5px 8px;border-radius:99px;background:#e7f4f0;color:#167160;font-size:7px;font-weight:900}.recipe-cost-search{height:38px;margin-top:10px;padding:0 9px;display:flex;align-items:center;gap:6px;border:1px solid #d7e2df;border-radius:9px;background:#f9fbfa}.recipe-cost-search svg{width:14px;color:#78908a}.recipe-cost-search input{min-width:0;flex:1;border:0;outline:0;background:transparent;font:inherit;font-size:8px}.recipe-incomplete-toggle{margin:8px 0;display:flex;align-items:center;gap:6px;color:#61756f;font-size:7px;font-weight:800}.recipe-menu-list{max-height:650px;display:grid;gap:6px;overflow:auto}.recipe-menu-list>button{padding:8px;display:grid;grid-template-columns:38px 1fr auto;align-items:center;gap:8px;border:1px solid #e0e8e6;border-radius:9px;background:#fff;color:#244b44;text-align:left}.recipe-menu-list>button.active{border-color:#4ba28e;background:#f1faf7}.recipe-menu-image{width:38px;height:38px;display:grid;place-items:center;overflow:hidden;border-radius:8px;background:#e7f2ef;color:#4d8176}.recipe-menu-image img{width:100%;height:100%;object-fit:cover}.recipe-menu-list b,.recipe-menu-list small{display:block}.recipe-menu-list b{overflow:hidden;font-size:8px;text-overflow:ellipsis;white-space:nowrap}.recipe-menu-list small{margin-top:2px;color:#7b8c87;font-size:6px}.recipe-menu-list em{padding:3px 6px;border-radius:99px;background:#fff1de;color:#93651a;font-size:6px;font-style:normal;font-weight:900}.recipe-menu-list em.ready{background:#e3f5ef;color:#16715e}.recipe-menu-list svg{width:13px}.recipe-detail-panel{padding:15px}.recipe-detail-head{display:grid;grid-template-columns:1fr auto;align-items:start;gap:10px}.recipe-detail-head h2{margin:3px 0 1px;font-size:19px}.recipe-detail-head p:not(.eyebrow){margin:0;color:#73847f;font-size:8px}.recipe-detail-head button{min-height:38px;padding:0 11px;display:flex;align-items:center;gap:6px;border:0;border-radius:9px;background:#087b69;color:#fff;font-size:8px;font-weight:900}.recipe-detail-head button svg{width:15px}.recipe-cost-kpis{margin:12px 0;display:grid;grid-template-columns:repeat(3,1fr);gap:8px}.recipe-cost-kpis article{padding:11px;border:1px solid #dfe8e5;border-radius:10px;background:#f9fbfa}.recipe-cost-kpis span,.recipe-cost-kpis b,.recipe-cost-kpis small{display:block}.recipe-cost-kpis span{color:#6d807a;font-size:7px}.recipe-cost-kpis b{margin:3px 0;color:#14493f;font-size:18px}.recipe-cost-kpis small{color:#869590;font-size:6px}.recipe-cost-kpis article.warning{border-color:#e7c778;background:#fff9e9}.recipe-cost-kpis article.good{border-color:#9ed3c5;background:#f3fbf8}.recipe-cost-warning,.recipe-cost-success{margin:9px 0;padding:8px 10px;display:flex;align-items:center;gap:7px;border-radius:9px;font-size:7px;font-weight:800}.recipe-cost-warning{background:#fff2e9;color:#8e5229}.recipe-cost-success{background:#e9f7f2;color:#176f5e}.recipe-cost-warning svg,.recipe-cost-success svg{width:16px}.recipe-lines{display:grid;gap:6px}.recipe-line{padding:9px;display:grid;grid-template-columns:1fr auto auto;align-items:center;gap:9px;border:1px solid #e0e8e6;border-radius:9px}.recipe-line b,.recipe-line small{display:block}.recipe-line b{font-size:8px}.recipe-line small{margin-top:2px;color:#7c8c88;font-size:6px}.recipe-line>span{font-size:8px;font-weight:900}.recipe-line>strong{min-width:70px;color:#0c6d5d;font-size:9px;text-align:right}.recipe-empty{padding:32px 12px;display:grid;place-items:center;gap:5px;border:1px dashed #cfded9;border-radius:10px;color:#7e8f8a;text-align:center}.recipe-empty svg{width:31px}.recipe-empty b{font-size:10px}.recipe-empty small{font-size:7px}.recipe-edit-form{margin-top:10px}.recipe-edit-list{max-height:520px;display:grid;gap:6px;overflow:auto}.recipe-edit-row{padding:8px;display:grid;grid-template-columns:minmax(150px,1fr) 100px 44px 90px;align-items:center;gap:7px;border:1px solid #dfe8e5;border-radius:9px}.recipe-edit-row b,.recipe-edit-row small{display:block}.recipe-edit-row b{font-size:8px}.recipe-edit-row small{margin-top:2px;color:#7c8c88;font-size:6px}.recipe-edit-row input{width:100%;height:35px;padding:0 8px;border:1px solid #cfddd9;border-radius:8px;font:inherit;font-size:8px;text-align:right}.recipe-edit-row>em{color:#667a74;font-size:7px;font-style:normal}.recipe-edit-row>strong{color:#0b6e5e;font-size:8px;text-align:right}.recipe-edit-actions{margin-top:10px;display:flex;align-items:center;justify-content:space-between;gap:8px}.recipe-edit-actions p{margin:0;color:#9b4d3b;font-size:7px}.recipe-edit-actions>div{display:flex;gap:6px}.recipe-edit-actions button{min-height:36px;padding:0 11px;display:flex;align-items:center;gap:6px;border:1px solid #cadcd7;border-radius:9px;background:#fff;color:#557068;font-size:8px;font-weight:900}.recipe-edit-actions button.primary{border-color:#087b69;background:#087b69;color:#fff}.recipe-edit-actions svg{width:15px}.recipe-cost-page .eyebrow{margin:0;color:#16806c;font-size:6px;font-weight:900;letter-spacing:.13em}.recipe-cost-empty-list{padding:20px;color:#859590;font-size:8px;text-align:center}@media(max-width:900px){.recipe-cost-page{grid-template-columns:1fr}.recipe-menu-panel{position:static}.recipe-menu-list{max-height:300px;grid-template-columns:repeat(2,1fr)}}@media(max-width:640px){.recipe-cost-page{gap:9px}.recipe-menu-panel,.recipe-detail-panel{padding:11px}.recipe-menu-list{grid-template-columns:1fr}.recipe-detail-head{grid-template-columns:1fr}.recipe-detail-head button{justify-content:center}.recipe-cost-kpis{grid-template-columns:1fr}.recipe-edit-row{grid-template-columns:1fr 80px 35px}.recipe-edit-row>strong{grid-column:2/-1}.recipe-edit-actions{align-items:stretch;flex-direction:column}.recipe-edit-actions>div{display:grid;grid-template-columns:1fr 1fr}.recipe-edit-actions button{justify-content:center}}
-    `}</style>
-    <aside className="recipe-menu-panel">
-      <header className="recipe-cost-heading"><div><p className="eyebrow">RECIPE COSTING</p><h3>สูตรและต้นทุนเมนู</h3></div><span>{menusWithRecipes.size}/{activeMenus.length} สูตร</span></header>
-      <label className="recipe-cost-search"><Search/><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="ค้นหาชื่อหรือหมวดหมู่…"/></label>
-      <label className="recipe-incomplete-toggle"><input type="checkbox" checked={onlyIncomplete} onChange={(event) => setOnlyIncomplete(event.target.checked)}/> แสดงเฉพาะเมนูที่ยังไม่มีสูตร</label>
-      <div className="recipe-menu-list">{filteredMenus.map((menu) => {
-        const lines = recipes.filter((line) => line.menuItemId === menu.id);
-        const cost = recipeCost(lines, latestUnitCosts);
-        return <button type="button" className={selectedMenu?.id === menu.id ? "active" : ""} key={menu.id} onClick={() => chooseMenu(menu.id)}><span className="recipe-menu-image">{menu.imageUrl ? <img src={menu.imageUrl} alt=""/> : <UtensilsCrossed/>}</span><span><b>{menu.name}</b><small>{menu.category} • {lines.length ? `ต้นทุน ${money(cost)}` : "ยังไม่มีสูตร"}</small></span><em className={lines.length ? "ready" : ""}>{lines.length ? `${lines.length} รายการ` : "รอทำ"}</em><ChevronRight/></button>;
-      })}{!filteredMenus.length && <p className="recipe-cost-empty-list">ไม่พบเมนูตามตัวกรอง</p>}</div>
+  return <div className="recipe-v2">
+    <aside className="rv-list">
+      <header className="rv-heading"><div><small>RECIPE COSTING</small><h2>สูตรอาหารและต้นทุน</h2></div><span>{completed.size}/{activeMenus.length} สูตร</span></header>
+      <label className="rv-search"><Search size={17}/><input aria-label="ค้นหาเมนู" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="ค้นหาชื่อหรือหมวดอาหาร"/></label>
+      <label className="rv-check"><input type="checkbox" checked={showIncomplete} onChange={(event) => setShowIncomplete(event.target.checked)}/> แสดงเฉพาะเมนูที่ยังไม่มีสูตร</label>
+      <nav className="rv-menu">{filtered.map((item) => {
+        const lines = recipes.filter((line) => line.menuItemId === item.id);
+        return <button type="button" key={item.id} className={selected?.id === item.id ? "active" : ""} onClick={() => changeMenu(item.id)}>
+          <span className="rv-menu-icon">{item.imageUrl ? <img src={item.imageUrl} alt=""/> : <UtensilsCrossed size={21}/>}</span>
+          <span><b>{item.name}</b><small>{item.category} · {lines.length ? String(lines.length) + " วัตถุดิบ" : "ยังไม่มีสูตร"}</small></span>
+          <em>{lines.length ? "มีสูตร" : "รอทำ"}</em><ChevronRight size={17}/>
+        </button>;
+      })}{!filtered.length && <p className="rv-muted">ไม่พบเมนูที่ตรงกับตัวกรอง</p>}</nav>
     </aside>
-
-    <section className="recipe-detail-panel">{selectedMenu ? <>
-      <header className="recipe-detail-head"><div><p className="eyebrow">COST PER SERVING</p><h2>{selectedMenu.name}</h2><p>{selectedMenu.category} • ราคาขาย {money(selectedMenu.price)} ต่อ 1 จาน</p></div>{!editing && <button type="button" onClick={startEditing}><Calculator/> {selectedLines.length ? "แก้สูตรและต้นทุน" : "สร้างสูตร"}</button>}</header>
-      <div className="recipe-cost-kpis">
-        <article className={!selectedLines.length || missingCostLines.length ? "warning" : ""}><span>ต้นทุนวัตถุดิบ/จาน</span><b>{money(selectedCost)}</b><small>{missingCostLines.length ? `ขาดราคาซื้อ ${missingCostLines.length} รายการ` : "อ้างอิงราคาซื้อล่าสุด"}</small></article>
-        <article className={grossProfit > 0 ? "good" : "warning"}><span>กำไรขั้นต้น/จาน</span><b>{money(grossProfit)}</b><small>ราคาขายหักต้นทุนวัตถุดิบ</small></article>
-        <article className={foodCostPercent > 40 ? "warning" : "good"}><span>Food Cost</span><b>{foodCostPercent.toFixed(1)}%</b><small>{foodCostPercent > 40 ? "สูงกว่าเกณฑ์แนะนำ 40%" : "อยู่ในระดับควบคุมได้"}</small></article>
+    <section className="rv-detail">{selected ? <>
+      <header className="rv-title"><div><small>สูตรมาตรฐาน · STANDARD RECIPE</small><h2>{selected.name}</h2><p>{selected.category} · ราคาขาย {baht(selected.price)} / จาน</p></div>
+        {!editing && <button type="button" className="rv-primary" onClick={beginEdit}><Calculator size={18}/> {selectedLines.length ? "แก้ไขสูตร" : "เริ่มสร้างสูตร"}</button>}
+      </header>
+      <div className="rv-kpis">
+        <article><small>ต้นทุนวัตถุดิบต่อจาน</small><strong>{priced ? baht(total) : "—"}</strong><span>{priced ? "จากราคาซื้อ / ราคาอ้างอิง" : "ยังไม่มีสูตรหรือราคาวัตถุดิบครบ"}</span></article>
+        <article><small>กำไรขั้นต้นต่อจาน</small><strong>{priced ? baht(grossProfit) : "—"}</strong><span>ก่อนหักค่าแรง ค่าเช่า และค่าใช้จ่ายอื่น</span></article>
+        <article><small>Food Cost</small><strong>{priced && selected.price > 0 ? foodCost.toFixed(1) + "%" : "—"}</strong><span>{priced ? "เป้าหมาย " + target + "%" : "รอข้อมูลต้นทุนที่สมบูรณ์"}</span></article>
+        <article><small>ราคาขายแนะนำ</small><strong>{suggestedPrice ? baht(suggestedPrice) : "—"}</strong><span>คำนวณจากเป้าหมาย Food Cost · ไม่รวมค่าใช้จ่ายอื่น</span></article>
       </div>
-      {message && <p className="recipe-cost-success"><CheckCircle2/>{message}</p>}
-      {!editing && missingCostLines.length > 0 && <p className="recipe-cost-warning"><AlertTriangle/>ต้นทุนยังไม่สมบูรณ์ กรุณารับสินค้าและระบุราคาซื้อของ {missingCostLines.length} วัตถุดิบ</p>}
-      {!editing ? <div className="recipe-lines">{selectedLines.map((line) => { const item = itemById.get(line.inventoryItemId); const unitCost = latestUnitCosts[line.inventoryItemId] ?? 0; return <article className="recipe-line" key={line.id}><span><b>{item?.name ?? line.inventoryItemId}</b><small>{item?.sku ?? "–"} • ราคาล่าสุด {unitCost ? money(unitCost) : "ยังไม่มีราคา"}/{item ? unitLabels[item.unit] : "หน่วย"}</small></span><span>{quantity(line.quantity)} {item ? unitLabels[item.unit] : ""}</span><strong>{money(Math.round(unitCost * line.quantity / 1000))}</strong></article>; })}{!selectedLines.length && <div className="recipe-empty"><PackageSearch/><b>เมนูนี้ยังไม่มีสูตรวัตถุดิบ</b><small>สร้างสูตรเพื่อให้ระบบตัดสต๊อกและคำนวณต้นทุนเมื่อขาย</small></div>}</div>
-      : <form className="recipe-edit-form" onSubmit={save}><div className="recipe-edit-list">{inventory.filter((item) => item.active).map((item) => { const raw = values[item.id] ?? ""; const used = Number(raw) || 0; const lineCost = Math.round((latestUnitCosts[item.id] ?? 0) * used); return <label className="recipe-edit-row" key={item.id}><span><b>{item.name}</b><small>{item.sku} • คงเหลือ {quantity(item.currentStock)} {unitLabels[item.unit]} • {latestUnitCosts[item.id] ? `${money(latestUnitCosts[item.id])}/${unitLabels[item.unit]}` : "ยังไม่มีราคาซื้อ"}</small></span><input type="number" min="0" step="0.001" value={raw} onChange={(event) => setValues((current) => ({ ...current, [item.id]: event.target.value }))} placeholder="0.000"/><em>{unitLabels[item.unit]}</em><strong>{used > 0 ? money(lineCost) : "–"}</strong></label>; })}</div><footer className="recipe-edit-actions"><p>{message}</p><div><button type="button" onClick={() => { setEditing(false); setMessage(""); }}>ยกเลิก</button><button className="primary" disabled={working}>{working ? <LoaderCircle className="spin"/> : <Save/>} บันทึกสูตร</button></div></footer></form>}
-    </> : <div className="recipe-empty"><CircleDollarSign/><b>ยังไม่มีเมนูสำหรับคำนวณต้นทุน</b></div>}</section>
+      {message && <p className="rv-message" role="status"><CheckCircle2 size={18}/>{message}</p>}
+      {error && <p className="rv-error" role="alert"><AlertTriangle size={18}/>{error}</p>}
+      {!priced && <p className="rv-warning"><AlertTriangle size={18}/> {displayLines.length
+        ? "ยังไม่มีราคาซื้อหรือราคาอ้างอิงของวัตถุดิบ " + missing.length + " รายการ จึงยังสรุปกำไรไม่ได้"
+        : "ยังไม่มีสูตรวัตถุดิบ กรุณากดเริ่มสร้างสูตรเพื่อระบุส่วนประกอบ"}</p>}
+
+      {!editing ? <>
+        <div className="rv-section"><h3><BookOpen size={19}/> สูตรและวิธีผลิต</h3>
+          {selectedLines.length ? <>
+            <div className="rv-facts"><span>ผลิตได้ <b>{metadata.yieldServings} เสิร์ฟ/ชุด</b></span><span>เวลา <b>{metadata.prepMinutes} นาที</b></span></div>
+            <div className="rv-line-list">{selectedLines.map((line) => {
+              const item = itemById.get(line.inventoryItemId);
+              const cost = costFor(line.inventoryItemId);
+              return <div key={line.id} className="rv-line">
+                <span><b>{item?.name ?? line.inventoryItemId}</b><small>{item ? units[item.unit] : "หน่วย"} · {cost ? baht(cost) : "ยังไม่กำหนดราคา"} / หน่วย</small></span>
+                <b>{amount(line.quantity)} {item ? units[item.unit] : ""} / จาน</b><strong>{cost ? baht(Math.round(cost * line.quantity / 1000)) : "—"}</strong>
+              </div>;
+            })}</div>
+            <div className="rv-steps"><h4>ขั้นตอนการผลิต</h4><p>{metadata.steps || "ยังไม่ได้บันทึกวิธีทำ"}</p><h4>หมายเหตุ / การจัดเสิร์ฟ</h4><p>{metadata.notes || "—"}</p></div>
+          </> : <div className="rv-empty"><ClipboardList size={34}/><b>เมนูนี้ยังไม่มีสูตรมาตรฐาน</b><p>เพิ่มวัตถุดิบ ปริมาณ ราคาทุน และวิธีทำ เพื่อใช้ฝึกคำนวณต้นทุนจริง</p><button type="button" className="rv-primary" onClick={beginEdit}><Plus size={17}/> สร้างสูตรแรก</button></div>}
+        </div>
+      </> : <div className="rv-editor">
+        <section className="rv-section"><h3>1. ข้อมูลสูตรมาตรฐาน</h3><div className="rv-fields">
+          <label>ผลิตได้ (เสิร์ฟ/ชุด)<input type="number" min="1" max="200" step="1" value={yieldServings} onChange={(e) => setYieldServings(e.target.value)}/></label>
+          <label>เวลาเตรียมและปรุง (นาที)<input type="number" min="0" max="1440" step="1" value={prepMinutes} onChange={(e) => setPrepMinutes(e.target.value)}/></label>
+          <label>เป้าหมาย Food Cost (%)<input type="number" min="5" max="80" step="1" value={targetPercent} onChange={(e) => setTargetPercent(e.target.value)}/></label>
+        </div><p className="rv-help">ป้อนปริมาณวัตถุดิบสำหรับทั้งชุด ระบบหารตามจำนวนเสิร์ฟเพื่อเก็บสูตรต่อ 1 จานและใช้ตัดสต๊อก</p></section>
+
+        <section className="rv-section"><h3>2. วัตถุดิบและปริมาณที่ใช้ทั้งชุด</h3>
+          {stock.length ? <div className="rv-ingredient-list">{stock.map((item) => {
+            const raw = draft[item.id] ?? "";
+            const price = costFor(item.id);
+            const used = Number(raw);
+            const lineCost = Number.isFinite(used) && used > 0 && price > 0 ? Math.round(price * used) : 0;
+            return <label key={item.id} className="rv-ingredient">
+              <span><b>{item.name}</b><small>{item.sku} · {latestUnitCosts?.[item.id] ? "ราคาซื้อล่าสุด" : referenceUnitCosts?.[item.id] ? "ราคาอ้างอิง" : "ยังไม่มีราคา"} {price ? baht(price) : ""}/{units[item.unit]}</small></span>
+              <span className="rv-quantity"><input aria-label={"ปริมาณ " + item.name} type="number" min="0" max="100000" step="0.001" value={raw} placeholder="0.000" onChange={(e) => setDraft((old) => ({ ...old, [item.id]: e.target.value }))}/><em>{units[item.unit]}</em></span>
+              <strong>{lineCost ? baht(lineCost) : "—"}</strong>
+            </label>;
+          })}</div> : <p className="rv-warning"><AlertTriangle size={17}/> ยังไม่มีรายการวัตถุดิบในร้าน กรุณาเพิ่มวัตถุดิบในหัวข้อ 3 ด้านล่างก่อน</p>}
+          <p className="rv-help">ตัวอย่าง: หมู 0.250 กก. = 250 กรัม สำหรับสูตร 1 ชุด ไม่ต้องใส่วัตถุดิบที่ไม่ได้ใช้</p>
+        </section>
+
+        <section className="rv-section"><h3>3. เพิ่มวัตถุดิบที่ยังไม่มีในระบบ</h3>
+          <form onSubmit={(e) => void createIngredient(e)} className="rv-form"><div className="rv-fields">
+            <label>รหัสวัตถุดิบ<input value={ingredientSku} onChange={(e) => setIngredientSku(e.target.value.toUpperCase())} maxLength={40} placeholder="RM-001" required/></label>
+            <label>ชื่อวัตถุดิบ<input value={ingredientName} onChange={(e) => setIngredientName(e.target.value)} maxLength={100} placeholder="เช่น เนื้อหมู" required/></label>
+            <label>หน่วยหลัก<select value={ingredientUnit} onChange={(e) => setIngredientUnit(e.target.value as InventoryItem["unit"])}><option value="kg">กิโลกรัม</option><option value="liter">ลิตร</option><option value="unit">ชิ้น</option><option value="pack">แพ็ก</option></select></label>
+          </div><button className="rv-secondary" type="submit" disabled={working}><PackagePlus size={17}/> เพิ่มวัตถุดิบ (สต๊อกเริ่มต้น 0)</button></form>
+        </section>
+
+        <section className="rv-section"><h3>4. ราคาวัตถุดิบอ้างอิงเพื่อคำนวณต้นทุน</h3>
+          <p className="rv-help">ใช้ราคาที่สืบค้นหรือใบเสนอราคาสำหรับการฝึกคำนวณ ไม่ใช่การรับสินค้าเข้า และจะไม่เปลี่ยนสต๊อกจริง หากมีราคาซื้อจากใบรับสินค้าแล้ว ระบบใช้ราคาซื้อล่าสุดก่อน</p>
+          <form onSubmit={(e) => void saveReferencePrice(e)} className="rv-form rv-price-form">
+            <label>เลือกวัตถุดิบ<select value={priceItem} onChange={(e) => {
+              const itemId = e.target.value; setPriceItem(itemId);
+              const prior = referenceUnitCosts?.[itemId] ?? latestUnitCosts?.[itemId] ?? 0;
+              setPriceBaht(prior ? String(prior / 100) : "");
+            }} required><option value="">— เลือกวัตถุดิบ —</option>{stock.map((item) => <option key={item.id} value={item.id}>{item.name} ({units[item.unit]})</option>)}</select></label>
+            <label>ราคา (บาท/หน่วยหลัก)<input type="number" min="0.01" step="0.01" max="100000" value={priceBaht} onChange={(e) => setPriceBaht(e.target.value)} placeholder="เช่น 145.00" required/></label>
+            <button className="rv-secondary" disabled={working}><Save size={17}/> บันทึกราคาอ้างอิง</button>
+          </form>
+        </section>
+
+        <section className="rv-section"><h3>5. วิธีผลิตและการจัดเสิร์ฟ</h3>
+          <label className="rv-textarea">ขั้นตอนการทำ<textarea rows={5} maxLength={6000} value={steps} onChange={(e) => setSteps(e.target.value)} placeholder="1. เตรียมวัตถุดิบ&#10;2. ลงมือปรุง&#10;3. ตรวจคุณภาพและจัดจาน"/></label>
+          <label className="rv-textarea">หมายเหตุ / เทคนิค / การจัดจาน<textarea rows={3} maxLength={1200} value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="เช่น อุณหภูมิ เสิร์ฟพร้อมอะไร ข้อควรระวัง"/></label>
+        </section>
+        <div className="rv-savebar"><button type="button" className="rv-secondary" onClick={() => {setEditing(false);setError("");setMessage("");}}>ยกเลิก</button>
+          <button type="button" className="rv-primary" disabled={working} onClick={() => void saveRecipe()}><Save size={18}/> {working ? "กำลังบันทึก…" : "บันทึกสูตรมาตรฐาน"}</button></div>
+      </div>}
+      <p className="rv-disclaimer">ต้นทุนวัตถุดิบเป็นเพียงส่วนหนึ่งของต้นทุนร้านอาหาร ราคาขายที่แนะนำไม่ใช่กำไรสุทธิ และการบันทึกสูตรจะมีผลต่อการตัดสต๊อกเมื่อขายจริง</p>
+    </> : <div className="rv-empty"><CircleDollarSign size={35}/><b>ยังไม่มีเมนูที่เปิดใช้งาน</b><p>กรุณาสร้างเมนูจากหน้าจัดการเมนูก่อน</p></div>}</section>
   </div>;
 }

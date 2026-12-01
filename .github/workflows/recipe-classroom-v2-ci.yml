@@ -1,0 +1,32 @@
+name: Test Recipe Costing V2 classroom editor (no production writes)
+on:
+  push:
+    branches: ["feature/recipe-costing-classroom-v2-20261201"]
+permissions:
+  contents: read
+jobs:
+  recipe-local-d1:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Test recipe model, UI, and permissions
+        run: node --test tests/recipe-classroom-v2.test.mjs tests/superadmin-hierarchy.test.mjs tests/snapshot-scope.test.mjs
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.25.0
+      - name: Install locked dependencies
+        run: pnpm install --frozen-lockfile
+      - name: TypeScript validation
+        run: pnpm exec tsc --noEmit
+      - name: Build Cloudflare Worker without deploying
+        run: pnpm run build
+      - name: Run unchanged member, registration and role regression in isolated LOCAL D1
+        run: node scripts/test-pos-registration-local.mjs
+      - name: Verify recipe batching and pricing on second fresh isolated LOCAL D1
+        run: node scripts/test-recipe-costing-local.mjs
