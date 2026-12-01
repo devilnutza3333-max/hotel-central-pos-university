@@ -212,6 +212,36 @@ try{
   console.log("PASS: controller-only one-time credentials, old password invalidated and sessions revoked");
 
   console.log("PASS: initial manager approval grants full instructor role");
+  // Owner and instructors must both assign student roles. A trainee manager
+  // never inherits the owner's powers, even though its role string matches.
+  const ownerPromote=await post("/api/pos",{
+    action:"setRole",userId:student.id,role:"manager",
+    clientRequestId:randomBytes(16).toString("hex"),
+  },{cookie:rootCookie});
+  assert.equal(ownerPromote.status,200,"Original controller can appoint a student manager");
+  const ownerTeamAfter=await call("/api/pos?scope=team",{headers:{cookie:rootCookie}});
+  assert.equal(ownerTeamAfter.body?.users?.find(u=>u.id===student.id)?.role,"manager");
+  const traineeCantAssign=await post("/api/pos",{
+    action:"setRole",userId:student.id,role:"cashier",
+    clientRequestId:randomBytes(16).toString("hex"),
+  },{cookie:refreshedStudentCookie});
+  assert.equal(traineeCantAssign.status,400,"Promoted student manager cannot assign any user roles");
+  const ownerRevert=await post("/api/pos",{
+    action:"setRole",userId:student.id,role:"student",
+    clientRequestId:randomBytes(16).toString("hex"),
+  },{cookie:rootCookie});
+  assert.equal(ownerRevert.status,200,"Original controller can restore a student role");
+  const ownerCantDemoteTeacher=await post("/api/pos",{
+    action:"setRole",userId:teacherRequest.userId,role:"student",
+    clientRequestId:randomBytes(16).toString("hex"),
+  },{cookie:rootCookie});
+  assert.equal(ownerCantDemoteTeacher.status,400,"Controller cannot demote verified instructors");
+  const ownerCantDemoteSelf=await post("/api/pos",{
+    action:"setRole",userId:"pos_mgr_cb5d4d0b40dadedb79c21010",role:"student",
+    clientRequestId:randomBytes(16).toString("hex"),
+  },{cookie:rootCookie});
+  assert.equal(ownerCantDemoteSelf.status,400,"Controller cannot demote their own protected account");
+  console.log("PASS: controller assigns/revokes student roles; trainee is blocked; teacher and owner remain protected");
 
   const promote=await post("/api/pos",{action:"setRole",userId:student.id,role:"manager",clientRequestId:randomBytes(16).toString("hex")},{cookie:teacherCookie});
   assert.equal(promote.status,200,"Teacher promotion: "+promote.raw.slice(0,400));
