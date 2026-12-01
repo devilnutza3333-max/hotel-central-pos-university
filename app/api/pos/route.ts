@@ -492,7 +492,7 @@ export async function GET(request: Request) {
         const menuId = row.key.slice("recipe_meta:".length);
         try {
           const raw = JSON.parse(row.value) as Record<string, unknown>;
-          if (Number.isInteger(raw.yieldServings) && Number(raw.yieldServings) >= 1 && Number(raw.yieldServings) <= 200) {
+          if (Number.isInteger(Number(raw.yieldServings)) && Number(raw.yieldServings) >= 1 && Number(raw.yieldServings) <= 200) {
             recipeMetadata[menuId] = {
               yieldServings: Number(raw.yieldServings),
               prepMinutes: Number(raw.prepMinutes) || 0,

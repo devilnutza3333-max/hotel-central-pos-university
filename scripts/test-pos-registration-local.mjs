@@ -145,6 +145,63 @@ try{
   const rootCookie="hotel_pos_session="+rootToken;
   const approvals=await call("/api/auth/registrations",{headers:{cookie:rootCookie}});
   assert.equal(approvals.status,200,"Approver requests: "+approvals.raw.slice(0,400));
+  // Recipe Costing V2: all data is in a disposable LOCAL D1 and never touches live sales.
+  const recipeTestItems=[
+    {sku:"EDU-PORK",name:"หมูสำหรับฝึกคำนวณ",unit:"kg"},
+    {sku:"EDU-SAUCE",name:"ซอสสำหรับฝึกคำนวณ",unit:"liter"},
+  ];
+  for(const item of recipeTestItems){
+    const created=await post("/api/pos",{action:"createInventory",...item,minimumStock:0},{cookie:rootCookie});
+    assert.equal(created.status,200,"Create recipe test ingredient: "+created.raw.slice(0,200));
+  }
+  const initialCosting=await call("/api/pos?scope=costing",{headers:{cookie:rootCookie}});
+  assert.equal(initialCosting.status,200);
+  const pork=initialCosting.body?.inventory?.find(x=>x.sku==="EDU-PORK");
+  const sauce=initialCosting.body?.inventory?.find(x=>x.sku==="EDU-SAUCE");
+  assert.ok(pork?.id && sauce?.id,"Both test ingredients available directly on recipe screen");
+  assert.equal(pork.currentStock,0);
+  assert.equal(sauce.currentStock,0);
+  for(const [inventoryItemId,unitCostBaht] of [[pork.id,160],[sauce.id,40]]){
+    const quote=await post("/api/pos",{action:"setRecipeReferenceCost",inventoryItemId,unitCostBaht},{cookie:rootCookie});
+    assert.equal(quote.status,200,"Quote price: "+quote.raw.slice(0,200));
+  }
+  const recipeSaved=await post("/api/pos",{
+    action:"setRecipe",menuItemId:1,yieldServings:4,prepMinutes:30,
+    targetFoodCostPercent:35,steps:"1. เตรียมวัตถุดิบ\\n2. ปรุงอาหาร",notes:"ใช้สอนนักศึกษา",
+    lines:[{inventoryItemId:pork.id,quantity:0.8},{inventoryItemId:sauce.id,quantity:0.4}],
+  },{cookie:rootCookie});
+  assert.equal(recipeSaved.status,200,"Save batch recipe: "+recipeSaved.raw.slice(0,220));
+  const verifyRecipe=await call("/api/pos?scope=costing",{headers:{cookie:rootCookie}});
+  assert.equal(verifyRecipe.status,200);
+  assert.equal(verifyRecipe.body?.recipeMetadata?.["1"]?.yieldServings,4);
+  assert.equal(verifyRecipe.body?.recipeMetadata?.["1"]?.prepMinutes,30);
+  assert.equal(verifyRecipe.body?.recipeMetadata?.["1"]?.targetFoodCostPercent,35);
+  assert.equal(verifyRecipe.body?.referenceUnitCosts?.[pork.id],16000);
+  assert.equal(verifyRecipe.body?.referenceUnitCosts?.[sauce.id],4000);
+  const recipeLines=verifyRecipe.body?.recipes?.filter(x=>x.menuItemId===1) || [];
+  assert.equal(recipeLines.length,2);
+  assert.equal(recipeLines.find(x=>x.inventoryItemId===pork.id)?.quantity,200,"0.8kg / 4 serves = 0.2kg/serve (milli-units)");
+  assert.equal(recipeLines.find(x=>x.inventoryItemId===sauce.id)?.quantity,100,"0.4liter / 4 serves = 0.1liter/serve");
+  assert.equal((16000*200+4000*100)/1000,3600,"Per-serve food cost is 36 baht, not batch cost");
+  assert.equal(verifyRecipe.body?.inventory?.find(x=>x.id===pork.id)?.currentStock,0,"Quote and recipe do not increase stock");
+  assert.equal(verifyRecipe.body?.inventory?.find(x=>x.id===sauce.id)?.currentStock,0);
+  const duplicateRecipe=await post("/api/pos",{
+    action:"setRecipe",menuItemId:1,yieldServings:2,
+    lines:[{inventoryItemId:pork.id,quantity:1},{inventoryItemId:pork.id,quantity:1}],
+  },{cookie:rootCookie});
+  assert.equal(duplicateRecipe.status,400,"Duplicate ingredient blocked");
+  const invalidReference=await post("/api/pos",{
+    action:"setRecipeReferenceCost",inventoryItemId:pork.id,unitCostBaht:-1,
+  },{cookie:rootCookie});
+  assert.equal(invalidReference.status,400,"Negative reference price rejected");
+  const unchanged=await call("/api/pos?scope=costing",{headers:{cookie:rootCookie}});
+  assert.equal(unchanged.body?.recipes?.filter(x=>x.menuItemId===1).length,2,"Failed save must preserve original recipe");
+  const studentCosting=await call("/api/pos?scope=costing",{headers:{cookie:studentCookie}});
+  assert.equal(studentCosting.status,200);
+  assert.equal(studentCosting.body?.recipes,undefined,"Student cannot read private recipe formulation through API");
+  assert.equal(studentCosting.body?.referenceUnitCosts,undefined,"Student cannot read recipe pricing metadata");
+  console.log("PASS: classroom recipe batch yield, per-serving quantities, reference price and secure no-stock costing on LOCAL D1");
+
   const rootAccounts=await call("/api/controller/accounts",{headers:{cookie:rootCookie}});
   assert.equal(rootAccounts.status,200,"Controller roster: "+rootAccounts.raw.slice(0,400));
   assert.ok(rootAccounts.body?.accounts?.some(person=>person.username==="0812345670"),"Controller sees student ID and phone");
