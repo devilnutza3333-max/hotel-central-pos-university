@@ -76,7 +76,7 @@ export default function ControllerAccountsPage() {
       {loading && <p className="pos-controller-loading">กำลังโหลดรายชื่อบัญชี...</p>}
       {error && <p className="login-error" role="alert">{error}</p>}
       <div className="pos-controller-list">{filtered.map(person=><article className="pos-controller-person" key={person.userId}>
-        <div className="pos-controller-person-title"><span className="pos-controller-initial"><UserRound size={21}/></span><div><strong>{person.name}</strong><small>{roleName[person.role]} · {person.active?"ใช้งานได้":"ยังไม่อนุมัติ/ปิดบัญชี"}</small></div></div>
+        <div className="pos-controller-person-title"><span className="pos-controller-initial"><UserRound size={21}/></span><div><strong>{person.name}</strong><small>{person.userId===ROOT?"ผู้ดูแลระบบสูงสุด (Super Admin)":roleName[person.role]} · {person.active?"ใช้งานได้":"ยังไม่อนุมัติ/ปิดบัญชี"}</small></div></div>
         <dl><div><dt>ID เข้าระบบ</dt><dd>{person.username||"ยังไม่มี"}</dd></div>
           {person.phone && <div><dt>เบอร์โทร</dt><dd>{person.phone}</dd></div>}
           {person.program && <div><dt>สาขา</dt><dd>{person.program}</dd></div>}

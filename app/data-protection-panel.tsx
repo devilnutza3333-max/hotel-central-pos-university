@@ -15,7 +15,7 @@ function downloadName(response: Response) {
   return header.match(/filename=([^;]+)/i)?.[1]?.replaceAll('"', "") ?? `hotel-central-pos-backup-${new Date().toISOString().slice(0, 10)}.json`;
 }
 
-export default function DataProtectionPanel({ instructor }: { instructor: boolean }) {
+export default function DataProtectionPanel({ canRestore }: { canRestore: boolean }) {
   const [summary, setSummary] = useState<BackupSummary | null>(null);
   const [file, setFile] = useState<File | null>(null);
   const [confirmation, setConfirmation] = useState("");
@@ -98,7 +98,7 @@ export default function DataProtectionPanel({ instructor }: { instructor: boolea
       <div className="backup-warning"><FileJson/><p><b>ไฟล์มีข้อมูลการขายและข้อมูลติดต่อเดลิเวอรี</b><small>เก็บไว้ในพื้นที่ปลอดภัย ไฟล์นี้ไม่รวมรหัสผ่านและเซสชันเข้าสู่ระบบ</small></p></div>
       <button className="primary backup-download" disabled={busy} onClick={() => void exportBackup()}><Download/> ดาวน์โหลดไฟล์สำรองตอนนี้</button>
     </article>
-    {instructor && <form className="panel restore-panel" onSubmit={restore}>
+    {canRestore && <form className="panel restore-panel" onSubmit={restore}>
       <div className="panel-title"><div><p className="eyebrow">EMERGENCY RESTORE</p><h3><RotateCcw/> กู้คืนจากไฟล์สำรอง</h3></div></div>
       <p className="restore-danger">ข้อมูลเมนู ออเดอร์ สต๊อก การเงิน และเดลิเวอรีในระบบปัจจุบันจะถูกแทนที่ กรุณาดาวน์โหลดไฟล์สำรองปัจจุบันก่อนทุกครั้ง</p>
       <input ref={fileInput} type="file" accept="application/json,.json" onChange={chooseFile} hidden/>

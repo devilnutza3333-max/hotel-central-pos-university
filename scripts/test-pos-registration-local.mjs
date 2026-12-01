@@ -158,6 +158,20 @@ try{
   assert.equal(blockedStudentReset.status,403,"Students must not reset accounts through controller API");
   console.log("PASS: only original controller can view IDs, registration metadata and account roster");
 
+  const rootBackupSummary=await call("/api/backup?mode=summary",{headers:{cookie:rootCookie}});
+  assert.equal(rootBackupSummary.status,200,"Super Admin can inspect backup status");
+  assert.equal(rootBackupSummary.body?.restoreAllowed,true,"Super Admin has restore permission");
+  const ownerBadRestore=await post("/api/backup",{confirmation:"กู้คืนข้อมูล",backup:null},{cookie:rootCookie});
+  assert.equal(ownerBadRestore.status,400,"Controller reaches strict backup validation but does not overwrite data");
+  const maliciousBackup=await call("/api/backup",{
+    method:"POST",headers:{"content-type":"application/json",cookie:rootCookie,origin:"https://attacker.example"},
+    body:JSON.stringify({confirmation:"กู้คืนข้อมูล",backup:null}),
+  });
+  assert.equal(maliciousBackup.status,403,"Reject cross-origin restore, even for controller");
+  const studentBackupSummary=await call("/api/backup?mode=summary",{headers:{cookie:studentCookie}});
+  assert.equal(studentBackupSummary.status,403,"Students cannot access complete backup files");
+  console.log("PASS: root controller can manage backups; unauthorised and cross-origin requests blocked");
+
   const teacherRequest=approvals.body?.requests?.find(x=>x.phone==="0822345670");
   assert.ok(teacherRequest,"Teacher request must appear on approval screen");
   // Wrangler's local D1 watcher may restart when a newly introduced route is loaded.
@@ -211,7 +225,61 @@ try{
   assert.equal(resetRoot.status,403,"Controller account cannot be reset from this panel");
   console.log("PASS: controller-only one-time credentials, old password invalidated and sessions revoked");
 
+  const instructorBackup=await call("/api/backup?mode=summary",{headers:{cookie:teacherCookie}});
+  assert.equal(instructorBackup.status,200,"Verified teacher retains backup rights");
+  assert.equal(instructorBackup.body?.restoreAllowed,true);
+  const ownerCreated=await post("/api/pos",{
+    action:"createUser",name:"Test Additional Student",username:"extra_pos_student",
+    password:"ExtraPass_2026_Strong",role:"cashier",
+    clientRequestId:randomBytes(16).toString("hex"),
+  },{cookie:rootCookie});
+  assert.equal(ownerCreated.status,200,"Owner creates new member: "+ownerCreated.raw.slice(0,300));
+  const ownerRosterAfterCreate=await call("/api/pos?scope=team",{headers:{cookie:rootCookie}});
+  assert.equal(ownerRosterAfterCreate.status,200);
+  assert.equal(ownerRosterAfterCreate.body?.users?.find(u=>u.username==="extra_pos_student")?.role,"cashier");
+  console.log("PASS: Super Admin can create member accounts, teacher remains allowed");
+
   console.log("PASS: initial manager approval grants full instructor role");
+  // Owner and instructors must both assign student roles. A trainee manager
+  // never inherits the owner's powers, even though its role string matches.
+  const ownerPromote=await post("/api/pos",{
+    action:"setRole",userId:student.id,role:"manager",
+    clientRequestId:randomBytes(16).toString("hex"),
+  },{cookie:rootCookie});
+  assert.equal(ownerPromote.status,200,"Original controller can appoint a student manager");
+  const ownerTeamAfter=await call("/api/pos?scope=team",{headers:{cookie:rootCookie}});
+  assert.equal(ownerTeamAfter.body?.users?.find(u=>u.id===student.id)?.role,"manager");
+  const traineeCantAssign=await post("/api/pos",{
+    action:"setRole",userId:student.id,role:"cashier",
+    clientRequestId:randomBytes(16).toString("hex"),
+  },{cookie:refreshedStudentCookie});
+  assert.equal(traineeCantAssign.status,400,"Promoted student manager cannot assign any user roles");
+  const traineeCantCreate=await post("/api/pos",{
+    action:"createUser",name:"Forbidden Manager Account",username:"invalid_trainee_created",
+    password:"Strong_2026_Credential",role:"manager",
+    clientRequestId:randomBytes(16).toString("hex"),
+  },{cookie:refreshedStudentCookie});
+  assert.equal(traineeCantCreate.status,400,"Trainee manager cannot create additional accounts");
+  const traineeBackup=await call("/api/backup?mode=summary",{headers:{cookie:refreshedStudentCookie}});
+  assert.equal(traineeBackup.status,403,"Trainee manager cannot export entire restaurant backup");
+  const traineeRestore=await post("/api/backup",{confirmation:"กู้คืนข้อมูล",backup:null},{cookie:refreshedStudentCookie});
+  assert.equal(traineeRestore.status,403,"Trainee manager cannot access destructive restore");
+  const ownerRevert=await post("/api/pos",{
+    action:"setRole",userId:student.id,role:"student",
+    clientRequestId:randomBytes(16).toString("hex"),
+  },{cookie:rootCookie});
+  assert.equal(ownerRevert.status,200,"Original controller can restore a student role");
+  const ownerCantDemoteTeacher=await post("/api/pos",{
+    action:"setRole",userId:teacherRequest.userId,role:"student",
+    clientRequestId:randomBytes(16).toString("hex"),
+  },{cookie:rootCookie});
+  assert.equal(ownerCantDemoteTeacher.status,400,"Controller cannot demote verified instructors");
+  const ownerCantDemoteSelf=await post("/api/pos",{
+    action:"setRole",userId:"pos_mgr_cb5d4d0b40dadedb79c21010",role:"student",
+    clientRequestId:randomBytes(16).toString("hex"),
+  },{cookie:rootCookie});
+  assert.equal(ownerCantDemoteSelf.status,400,"Controller cannot demote their own protected account");
+  console.log("PASS: controller assigns/revokes student roles; trainee is blocked; teacher and owner remain protected");
 
   const promote=await post("/api/pos",{action:"setRole",userId:student.id,role:"manager",clientRequestId:randomBytes(16).toString("hex")},{cookie:teacherCookie});
   assert.equal(promote.status,200,"Teacher promotion: "+promote.raw.slice(0,400));

@@ -9,7 +9,7 @@ type Member = {
   memberType: string; avatarData: string;
 };
 const roles: Record<Member["role"], string> = {
-  instructor: "อาจารย์ (สิทธิ์ควบคุมระบบทั้งหมด)", manager: "ผู้จัดการ (ฝึกปฏิบัติ)",
+  instructor: "อาจารย์ผู้สอน", manager: "ผู้จัดการฝึกปฏิบัติ",
   cashier: "แคชเชียร์", student: "นักศึกษาฝึกปฏิบัติ",
 };
 
@@ -41,6 +41,12 @@ async function optimizeImage(file: File): Promise<string> {
     }
     throw new Error("ไฟล์ยังใหญ่เกินไป กรุณาเลือกรูปอื่น");
   } finally { URL.revokeObjectURL(src); }
+}
+
+function memberRole(member: Member): string {
+  return member.role === "manager" && member.id === "pos_mgr_cb5d4d0b40dadedb79c21010"
+    ? "ผู้ดูแลระบบสูงสุด (Super Admin)"
+    : roles[member.role];
 }
 
 export default function MemberProfilePage() {
@@ -96,7 +102,7 @@ export default function MemberProfilePage() {
             {member.avatarData?<img src={member.avatarData} alt="รูปโปรไฟล์ของฉัน"/>:<CircleUserRound size={65}/>}
           </div>
           <h1>{member.name}</h1>
-          <p>{roles[member.role]}</p>
+          <p>{memberRole(member)}</p>
           <div className="pos-profile-buttons">
             <label className="pos-profile-upload"><Camera size={17}/> {busy?"กำลังบันทึก...":"เลือกรูปโปรไฟล์"}
               <input type="file" accept="image/jpeg,image/png,image/webp" onChange={event=>void selectPhoto(event)} disabled={busy}/>
@@ -112,7 +118,7 @@ export default function MemberProfilePage() {
           {member.phone&&<div><span>เบอร์โทรศัพท์</span><strong>{member.phone}</strong></div>}
           {member.program&&<div><span>สาขาวิชา</span><strong>{member.program}</strong></div>}
           {member.yearLevel&&<div><span>ชั้นปี</span><strong>ปี {member.yearLevel}</strong></div>}
-          <div><span>สิทธิ์ปัจจุบัน</span><strong>{roles[member.role]}</strong></div>
+          <div><span>สิทธิ์ปัจจุบัน</span><strong>{memberRole(member)}</strong></div>
         </div>
         <div className="pos-profile-bottom">
           <a className="pos-profile-password" href="/account/password"><KeyRound size={17}/> เปลี่ยนรหัสผ่านของฉัน</a>

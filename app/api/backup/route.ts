@@ -52,6 +52,12 @@ type BackupPayload = {
   tables: Record<string, Array<Record<string, unknown>>>;
 };
 
+const SYSTEM_CONTROLLER_ID = "pos_mgr_cb5d4d0b40dadedb79c21010";
+function isBackupAdministrator(profile: { id: string; role: string }): boolean {
+  return profile.role === "instructor"
+    || (profile.role === "manager" && profile.id === SYSTEM_CONTROLLER_ID);
+}
+
 const restoreDefaults: Record<string, Record<string, unknown>> = {
   order_payments: {
     status: "confirmed",
@@ -77,8 +83,8 @@ function isBackupPayload(value: unknown): value is BackupPayload {
 
 export async function GET(request: Request) {
   const profile = await authorizedProfile();
-  if (!profile || !["instructor", "manager"].includes(profile.role)) {
-    return NextResponse.json({ error: "เฉพาะอาจารย์หรือผู้จัดการเท่านั้น" }, { status: 403 });
+  if (!profile || !isBackupAdministrator(profile)) {
+    return NextResponse.json({ error: "เฉพาะอาจารย์และผู้ดูแลระบบสูงสุดเท่านั้นที่สำรองข้อมูลได้" }, { status: 403 });
   }
 
   const url = new URL(request.url);
@@ -86,7 +92,7 @@ export async function GET(request: Request) {
     return NextResponse.json({
       timeTravel: { enabled: true, retentionDays: 7, provider: "Cloudflare D1" },
       manualExport: true,
-      restoreAllowed: profile.role === "instructor",
+      restoreAllowed: isBackupAdministrator(profile),
       excludes: ["รหัสผ่าน", "เซสชันเข้าสู่ระบบ", "ไฟล์รูปเมนู (ยังคงเก็บใน D1 Time Travel)"],
     });
   }
@@ -126,8 +132,19 @@ export async function GET(request: Request) {
 
 export async function POST(request: Request) {
   const profile = await authorizedProfile();
-  if (!profile || profile.role !== "instructor") {
-    return NextResponse.json({ error: "เฉพาะอาจารย์ผู้ควบคุมเท่านั้นที่กู้คืนข้อมูลได้" }, { status: 403 });
+  if (!profile || !isBackupAdministrator(profile)) {
+    return NextResponse.json({ error: "เฉพาะอาจารย์และผู้ดูแลระบบสูงสุดเท่านั้นที่กู้คืนข้อมูลได้" }, { status: 403 });
+  }
+  // Restore replaces active sales records. Enforce same-origin JSON requests.
+  const origin = request.headers.get("origin");
+  if (origin && origin !== new URL(request.url).origin) {
+    return NextResponse.json({ error: "ไม่อนุญาตคำขอจากเว็บไซต์อื่น" }, { status: 403 });
+  }
+  if (!request.headers.get("content-type")?.toLowerCase().includes("application/json")) {
+    return NextResponse.json({ error: "ชนิดข้อมูลไม่ถูกต้อง" }, { status: 415 });
+  }
+  if (Number(request.headers.get("content-length") || 0) > 28 * 1024 * 1024) {
+    return NextResponse.json({ error: "ไฟล์สำรองมีขนาดใหญ่เกินไป" }, { status: 413 });
   }
 
   try {

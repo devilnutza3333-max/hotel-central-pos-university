@@ -1,0 +1,27 @@
+name: Verify controller and instructor student-role assignment (no production writes)
+on:
+  push:
+    branches: ["feature/fix-student-role-assignment-20261201"]
+permissions:
+  contents: read
+jobs:
+  unit-and-local-d1:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@v4
+        with: { node-version: "22" }
+      - name: Verify owner and instructor authorization
+        run: node --test tests/superadmin-hierarchy.test.mjs tests/fix-student-role-assignment.test.mjs tests/trainee-manager-privacy.test.mjs tests/controller-account-recovery.test.mjs
+      - uses: pnpm/action-setup@v4
+        with: { version: "11.25.0" }
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: TypeScript
+        run: pnpm exec tsc --noEmit
+      - name: Build locally without deployment
+        run: pnpm run build
+      - name: Test owner/student/instructor roles in isolated LOCAL D1
+        run: node scripts/test-pos-registration-local.mjs

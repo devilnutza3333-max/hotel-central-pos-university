@@ -1734,7 +1734,11 @@ export async function POST(request: Request) {
     }
 
     if (action === "setRole") {
-      if (profile.role !== "instructor") throw new Error("เฉพาะอาจารย์เท่านั้น");
+      // The original system controller may appoint students; being a trainee
+      // manager does not confer authority to assign roles.
+      const canAssignRoles = profile.role === "instructor"
+        || (profile.role === "manager" && profile.id === "pos_mgr_cb5d4d0b40dadedb79c21010");
+      if (!canAssignRoles) throw new Error("เฉพาะอาจารย์และผู้ควบคุมระบบหลักเท่านั้นที่กำหนดบทบาทได้");
       const targetId = String(body.userId);
       const role = String(body.role) as "manager" | "cashier" | "student";
       if (!["manager", "cashier", "student"].includes(role)) throw new Error("บทบาทไม่ถูกต้อง");
@@ -1748,7 +1752,9 @@ export async function POST(request: Request) {
     }
 
     if (action === "createUser") {
-      if (profile.role !== "instructor") throw new Error("เฉพาะอาจารย์เท่านั้น");
+      const canCreateAccounts = profile.role === "instructor"
+        || (profile.role === "manager" && profile.id === "pos_mgr_cb5d4d0b40dadedb79c21010");
+      if (!canCreateAccounts) throw new Error("เฉพาะอาจารย์และผู้ดูแลระบบสูงสุดเท่านั้นที่สร้างบัญชีได้");
       const username = normalizeUsername(String(body.username ?? ""));
       const password = String(body.password ?? "");
       const name = String(body.name ?? "").trim();
