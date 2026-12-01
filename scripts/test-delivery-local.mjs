@@ -83,7 +83,7 @@ try {
   const page=await call("/delivery");
   assert.equal(page.status,200);
   assert.match(page.content,/Hotel Central Delivery/);
-  assert.match(page.content,/\/assets\//);
+  assert.match(page.content,/\/(?:_next\/static|assets)\//,"Next.js or SPA assets must be present");
   console.log("PASS static delivery page");
   // The current POS initializes its demonstration menu on the first staff
   // snapshot; do that once to reproduce a provisioned classroom database.
