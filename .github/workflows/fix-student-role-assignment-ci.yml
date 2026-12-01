@@ -14,7 +14,7 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: "22" }
       - name: Verify owner and instructor authorization
-        run: node --test tests/fix-student-role-assignment.test.mjs tests/trainee-manager-privacy.test.mjs tests/controller-account-recovery.test.mjs
+        run: node --test tests/superadmin-hierarchy.test.mjs tests/fix-student-role-assignment.test.mjs tests/trainee-manager-privacy.test.mjs tests/controller-account-recovery.test.mjs
       - uses: pnpm/action-setup@v4
         with: { version: "11.25.0" }
       - name: Install dependencies
