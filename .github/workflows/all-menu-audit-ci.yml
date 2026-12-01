@@ -1,0 +1,71 @@
+name: Audit ALL 18 POS menus with isolated local D1 - NO PRODUCTION WRITES
+on:
+  push:
+    branches: ["audit/all-pos-menus-20261201"]
+permissions:
+  contents: read
+jobs:
+  source-and-integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      WRANGLER_SEND_METRICS: "false"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Verify all 18 screens and UI/API action contracts
+        run: node --test tests/all-menu-contract.test.mjs
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.25.0
+      - name: Install locked dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Test TypeScript
+        run: pnpm exec tsc --noEmit
+      - name: Build Cloudflare Worker without deploying
+        run: pnpm run build
+      - name: Audit all 18 menu scopes and business actions on disposable LOCAL D1
+        run: node scripts/test-all-menu-scopes-local.mjs
+      - name: Verify profile login owner roles and security on second LOCAL D1
+        run: node scripts/test-pos-registration-local.mjs
+      - name: Verify recipe costing on third LOCAL D1
+        run: node scripts/test-recipe-costing-local.mjs
+      - name: Verify delivery order and rider statuses on fourth LOCAL D1
+        run: node scripts/test-delivery-local.mjs
+  production-guest-read-only:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - name: Verify only public live pages and security (NO LOGIN, NO WRITES)
+        shell: bash
+        run: |
+          set -euo pipefail
+          base="https://hotel-central-pos-university.devilnutza3333.workers.dev"
+          for path in / /login /register /delivery /account/password /account/profile /controller/accounts /table-order; do
+            code="$(curl -sS --connect-timeout 10 --max-time 25 -o /dev/null -w "%{http_code}" "$base$path")"
+            echo "PUBLIC_PAGE $path $code"
+            if [[ "$code" != "200" ]]; then echo "::error::Page $path responded HTTP $code"; exit 1; fi
+          done
+          for scope in dashboard duty host operations readiness tables service table_qr kitchen bar delivery menu costing inventory stock_count finance audit team; do
+            code="$(curl -sS --connect-timeout 10 --max-time 25 -o /tmp/restricted.json -w "%{http_code}" "$base/api/pos?scope=$scope")"
+            echo "ANON_SCOPE $scope $code"
+            if [[ "$code" != "401" ]]; then echo "::error::Unauthenticated scope $scope returned HTTP $code"; exit 1; fi
+          done
+          for path in /api/account/profile /api/backup /api/controller/accounts; do
+            code="$(curl -sS --connect-timeout 10 --max-time 25 -o /dev/null -w "%{http_code}" "$base$path")"
+            echo "ANON_PRIVATE_API $path $code"
+            if [[ "$code" != "401" && "$code" != "403" ]]; then echo "::error::Private endpoint $path returned HTTP $code"; exit 1; fi
+          done
+          code="$(curl -sS --connect-timeout 10 --max-time 25 -o /tmp/pos-menu-delivery.json -w "%{http_code}" "$base/api/delivery")"
+          test "$code" = "200"
+          node --input-type=module <<'NODE'
+          import fs from "node:fs";
+          const data=JSON.parse(fs.readFileSync("/tmp/pos-menu-delivery.json","utf8"));
+          if(!Array.isArray(data.menu))throw Error("Delivery menu missing");
+          console.log("PASS: public Delivery API reachable; menuCount="+data.menu.length);
+          console.log("PUBLIC READ ONLY — no authenticated production writes performed.");
+          NODE

@@ -49,7 +49,7 @@ async function action(token,actionName,fields={},expected=200) {
 let child=null,output="";
 try {
   const configJson=JSON.parse(fs.readFileSync(config,"utf8"));
-  assert.equal(configJson.d1_databases[0].database_id,"bf87916e-6755-4a4b-8916-ad7a709c573b");
+  assert.equal(configJson.d1_databases[0].database_id,"387ccbd0-087e-4714-b3da-d1e58783cee5");
   fs.rmSync(persist,{recursive:true,force:true});
   fs.mkdirSync(persist,{recursive:true});
   const migrations=fs.readdirSync("drizzle").filter(p=>/^00\d\d.*\.sql$/.test(p)).sort()
