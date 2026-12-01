@@ -231,9 +231,26 @@ try{
   await act("recordPrint",{documentType:"receipt",orderId:order.body.orderId});
   console.log("WORKFLOW kitchen/finance PASS: status progression -> cash payment -> receipt -> stock deduction");
 
-  const close=await act("closeShift",{closingCash:580,note:"LOCAL QA shift close"});
+  // Customer seated at the host desk orders a drink: exercise the BAR
+  // department independently and complete the guest visit before closing.
+  const drink=await act("createMenu",{name:"QA Orange Juice",category:"เครื่องดื่ม",price:60});
+  const guestOrder=(await scope("tables")).body.orders.find(v=>v.tableId===guestTable.id && ["open","sent","preparing","ready","served"].includes(v.status));
+  assert.ok(guestOrder?.id,"Host-seated table has an active order");
+  await act("addItem",{orderId:guestOrder.id,menuItemId:drink.body.menuItemId});
+  await act("sendKitchen",{orderId:guestOrder.id});
+  const barJobs=(await scope("bar")).body.printQueueJobs.filter(v=>v.orderId===guestOrder.id);
+  assert.ok(barJobs.length>0,"Bar has new beverage ticket");
+  assert.equal(barJobs[0].department,"บาร์เครื่องดื่ม");
+  for(const status of ["preparing","ready","served"]){
+    await act("setDepartmentStatus",{orderId:guestOrder.id,departments:["บาร์เครื่องดื่ม"],status});
+  }
+  await act("settleOrder",{orderId:guestOrder.id,confirmed:true,payments:[{method:"cash",amount:60}],amountTendered:60});
+  assert.equal((await scope("host")).body.guestVisits.find(v=>v.id===visit.body.guestVisitId)?.status,"completed","Seated guest check ends after payment");
+  console.log("WORKFLOW bar PASS: receive beverage -> preparing -> ready -> served -> guest checkout");
+
+  const close=await act("closeShift",{closingCash:640,note:"LOCAL QA shift close"});
   assert.equal(close.body.ok,true);
-  console.log("WORKFLOW finance PASS: open shift, cash movement, payment, close shift");
+  console.log("WORKFLOW finance PASS: open shift, cash movement, two payments, close shift");
 
   const count=await act("createDailyStockCount",{serviceDate:day});
   assert.ok(count.body?.sessionId,"Stock count creates a session");
@@ -265,7 +282,10 @@ try{
   const openingChecks=["staff","kitchen","bar","stock","cash","printer"].map(key=>({key,label:key,detail:"QA only",completed:true}));
   await act("completeOpeningChecklist",{serviceDate:day,checks:openingChecks});
   assert.ok((await scope("operations")).body.openingClosingRuns.length>0,"Opening checklist saved");
-  console.log("WORKFLOW audit/operations PASS: audit log, printer settings and opening checklist");
+  const closingChecks=["sales","pending","stock","backup","cash","printer"].map(key=>({key,label:key,detail:"QA only",completed:true}));
+  await act("completeClosingChecklist",{serviceDate:day,checks:closingChecks,note:"QA close without pending orders"});
+  assert.equal((await scope("operations")).body.openingClosingRuns.filter(x=>x.status==="completed").length,2,"Opening and closing records both saved");
+  console.log("WORKFLOW audit/operations PASS: audit log, printer settings, opening AND closing checklist");
 
   const changed=await act("setRole",{userId:studentUserId,role:"manager"});
   assert.equal(changed.body?.ok,true);
@@ -293,7 +313,7 @@ try{
   console.log("WORKFLOW delivery PASS: customer order -> kitchen -> rider -> delivered");
 
   console.log("AUDIT_SUMMARY "+JSON.stringify({menus:18,menuScopesPassed:evidence.length,workflows:[
-    "duty","host","menu","inventory","costing","table_qr","tables","kitchen","service","finance","stock_count","readiness","audit","operations","team","delivery",
+    "duty","host","menu","inventory","costing","table_qr","tables","kitchen","bar","service","finance","stock_count","readiness","audit","operations","team","delivery",
   ],roleIsolation:true,productionWrites:false}));
   console.log("ALL 18 POS MENU SCOPES AND LOCAL BUSINESS WORKFLOWS VERIFIED");
 }catch(error){
