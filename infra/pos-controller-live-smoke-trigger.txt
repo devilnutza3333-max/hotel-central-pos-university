@@ -1,1 +1,1 @@
-Read-only verification after approved Hotel Central POS PR #7 release commit c83c9262659f1be5b7ccfd1cb588d0f648b5f794. Check controller page, anonymous account denial, Login and Delivery; do not access accounts or modify real data.
+Read-only smoke following owner-approved PR #8 Recipe Costing V2, merge commit 88c1862454c7ea1d6823569daf4e446a93088652. Cloudflare Worker build marked success at 2026-12-01T04:41:15Z. Verify controller page, anonymous API restrictions, login and delivery; never mutate production accounts, orders, inventory or recipes.
