@@ -215,6 +215,8 @@ try{
   assert.equal(blockedStudentReset.status,403,"Students must not reset accounts through controller API");
   console.log("PASS: only original controller can view IDs, registration metadata and account roster");
 
+  // A short settle period avoids cold-route hangs in Wrangler after rapid local D1 writes.
+  await sleep(2000);
   const rootBackupSummary=await call("/api/backup?mode=summary",{headers:{cookie:rootCookie}});
   assert.equal(rootBackupSummary.status,200,"Super Admin can inspect backup status");
   assert.equal(rootBackupSummary.body?.restoreAllowed,true,"Super Admin has restore permission");
