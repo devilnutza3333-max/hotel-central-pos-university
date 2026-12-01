@@ -1,1 +1,1 @@
-Read-only smoke checks for restricted controller password-recovery page on existing Cloudflare POS. Do not reset any real account.
+Read-only verification after approved Hotel Central POS PR #7 release commit c83c9262659f1be5b7ccfd1cb588d0f648b5f794. Check controller page, anonymous account denial, Login and Delivery; do not access accounts or modify real data.
