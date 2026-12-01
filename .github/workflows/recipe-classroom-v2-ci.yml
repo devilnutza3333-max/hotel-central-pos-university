@@ -26,5 +26,7 @@ jobs:
         run: pnpm exec tsc --noEmit
       - name: Build Cloudflare Worker without deploying
         run: pnpm run build
-      - name: Exercise recipe costing and account privacy in isolated LOCAL D1
+      - name: Run unchanged member, registration and role regression in isolated LOCAL D1
         run: node scripts/test-pos-registration-local.mjs
+      - name: Verify recipe batching and pricing on second fresh isolated LOCAL D1
+        run: node scripts/test-recipe-costing-local.mjs

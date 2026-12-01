@@ -5,7 +5,7 @@ const read=p=>readFileSync(new URL(p,import.meta.url),"utf8");
 const api=read("../app/api/pos/route.ts");
 const ui=read("../app/pos-app.tsx");
 const panel=read("../app/recipe-costing-panel.tsx");
-const e2e=read("../scripts/test-pos-registration-local.mjs");
+const e2e=read("../scripts/test-recipe-costing-local.mjs");
 const css=read("../app/globals.css");
 
 test("recipe editor allows creating missing inventory directly from the recipe page",()=>{
