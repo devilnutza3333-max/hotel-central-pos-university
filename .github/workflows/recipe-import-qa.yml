@@ -1,0 +1,23 @@
+name: Recipe import isolated QA
+on:
+  push:
+    branches: ["feature/recipe-bulk-import-20261215"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  qa:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Import validation tests
+        run: node --test tests/recipe-import.test.mjs
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.25.0
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run build

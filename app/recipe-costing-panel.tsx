@@ -3,6 +3,7 @@
 import { type FormEvent, useMemo, useState } from "react";
 import { AlertTriangle, BookOpen, Calculator, CheckCircle2, ChevronRight, CircleDollarSign, ClipboardList, PackagePlus, Plus, Save, Search, UtensilsCrossed } from "lucide-react";
 import type { InventoryItem, ManagedMenuItem, MenuRecipe } from "./management-panels";
+import RecipeImportPanel from "./recipe-import-panel";
 
 export type RecipeBatchMeta = {
   yieldServings: number;
@@ -149,6 +150,7 @@ export default function RecipeCostingPanel({
   return <div className="recipe-v2">
     <aside className="rv-list">
       <header className="rv-heading"><div><small>RECIPE COSTING</small><h2>สูตรอาหารและต้นทุน</h2></div><span>{completed.size}/{activeMenus.length} สูตร</span></header>
+      <RecipeImportPanel menus={menus} inventory={inventory} recipes={recipes} costs={Object.fromEntries(inventory.map(item=>[item.id,costFor(item.id)]))} working={working || editing} onAction={onAction}/>
       <label className="rv-search"><Search size={17}/><input aria-label="ค้นหาเมนู" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="ค้นหาชื่อหรือหมวดอาหาร"/></label>
       <label className="rv-check"><input type="checkbox" checked={showIncomplete} onChange={(event) => setShowIncomplete(event.target.checked)}/> แสดงเฉพาะเมนูที่ยังไม่มีสูตร</label>
       <nav className="rv-menu">{filtered.map((item) => {

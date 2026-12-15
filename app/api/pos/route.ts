@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { and, asc, desc, eq, inArray, isNull, lt, ne } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, lt, ne, sql } from "drizzle-orm";
 import { getChatGPTUser } from "../../chatgpt-auth";
 import { createPasswordHash, normalizeUsername, validPassword, validUsername, verifyPassword } from "../../local-auth";
 import { getDb } from "../../../db";
@@ -1312,6 +1312,12 @@ export async function POST(request: Request) {
       // The enhanced editor enters TOTAL recipe quantities for one production batch.
       // Database quantities remain PER SERVING so stock deduction stays compatible.
       const hasBatchMetadata = Object.prototype.hasOwnProperty.call(body, "yieldServings");
+      const onlyIfMissing = body.onlyIfMissing === true;
+      if (onlyIfMissing && !hasBatchMetadata) throw new Error("นำเข้าต้องระบุจำนวนเสิร์ฟ");
+      if (onlyIfMissing) {
+        const [existingRecipe] = await db.select({ id: menuRecipes.id }).from(menuRecipes).where(eq(menuRecipes.menuItemId, menuItemId)).limit(1);
+        if (existingRecipe) throw new Error("เมนูมีสูตรอยู่แล้ว ไม่อนุญาตให้นำเข้าทับ");
+      }
       const yieldServings = hasBatchMetadata ? Number(body.yieldServings) : 1;
       if (!Number.isInteger(yieldServings) || yieldServings < 1 || yieldServings > 200) {
         throw new Error("จำนวนเสิร์ฟต้องเป็นจำนวนเต็ม 1–200");
@@ -1348,7 +1354,16 @@ export async function POST(request: Request) {
         const metaSave = db.insert(appSettings).values({
           key: "recipe_meta:" + menuItemId, value, updatedAt: now, updatedBy: profile.id,
         }).onConflictDoUpdate({ target: appSettings.key, set: { value, updatedAt: now, updatedBy: profile.id } });
-        await db.batch([deleteOld, insertNew, metaSave]);
+        if (onlyIfMissing) {
+          // D1 batch is atomic. A concurrent recipe makes the NOT NULL guard fail
+          // before any new ingredient rows are written; imports never delete rows.
+          const guardedMeta = db.insert(appSettings).values({
+            key: "recipe_meta:" + menuItemId,
+            value: sql<string>`case when exists (select 1 from menu_recipes where menu_item_id = ${menuItemId}) then null else ${value} end`,
+            updatedAt: now, updatedBy: profile.id,
+          }).onConflictDoUpdate({ target: appSettings.key, set: { value, updatedAt: now, updatedBy: profile.id } });
+          await db.batch([guardedMeta, insertNew]);
+        } else await db.batch([deleteOld, insertNew, metaSave]);
       } else {
         // Older menu-editor clients still submit quantities directly per serving.
         await db.batch([deleteOld, insertNew]);
