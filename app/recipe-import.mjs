@@ -34,7 +34,8 @@ export function planRows(inputRows,menus,inventory,recipes,costs={}){
   const rows=inputRows.map(row=>Array.from(row,cell=>String(cell??""))).filter(row=>row.some(cell=>cell.trim()));
   if(rows.length>5001)throw Error("สูงสุด 5,000 แถววัตถุดิบ");if(rows.length<2)throw Error("ไฟล์ต้องมีหัวตารางและอย่างน้อย 1 รายการ");
   const aliases = { "ชื่อเมนู":"menu","ชื่อสูตร":"menu","menu_name":"menu","วัตถุดิบ":"ingredient","ชื่อวัตถุดิบ":"ingredient","รหัสวัตถุดิบ":"ingredient","sku":"ingredient","ปริมาณ":"quantity","จำนวน":"quantity","qty":"quantity","หน่วย":"unit","จำนวนเสิร์ฟ":"servings","จำนวนที่ผลิตได้":"servings","เวลาเตรียม":"prep_minutes","เวลา (นาที)":"prep_minutes","เป้าหมาย food cost":"food_cost_target","วิธีทำ":"steps","วิธีผลิต":"steps","หมายเหตุ":"notes" };
-  const heads=rows.shift().map(normalize).map(h=>Object.hasOwn(aliases,h)?aliases[h]:h);
+  const aliasMap = new Map(Object.entries(aliases).map(([key,value])=>[normalize(key),value]));
+  const heads=rows.shift().map(normalize).map(h=>aliasMap.get(h)??h);
   const required=["menu","ingredient","quantity","unit"];
   const allowed=[...required,"servings","prep_minutes","food_cost_target","steps","notes"];
   if(new Set(heads).size!==heads.length||required.some(h=>!heads.includes(h))||heads.some(h=>!allowed.includes(h)))throw Error("หัวตารางไม่ตรงแบบฟอร์ม กรุณาดาวน์โหลด CSV ตัวอย่าง");
