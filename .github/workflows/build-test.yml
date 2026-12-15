@@ -1,6 +1,8 @@
 name: Test Hotel POS Build
 on:
   workflow_dispatch:
+  pull_request:
+    branches: [main]
 permissions:
   contents: read
 jobs:
