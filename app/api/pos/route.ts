@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { and, asc, desc, eq, inArray, isNull, lt, ne } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, lt, ne, sql } from "drizzle-orm";
 import { getChatGPTUser } from "../../chatgpt-auth";
 import { createPasswordHash, normalizeUsername, validPassword, validUsername, verifyPassword } from "../../local-auth";
 import { getDb } from "../../../db";
@@ -473,6 +473,31 @@ export async function GET(request: Request) {
   const usernameByUserId = new Map(accountRows.map((account) => [account.userId, account.username]));
   const userRows = rawUserRows.map((user) => ({ ...user, username: usernameByUserId.get(user.id) ?? user.email }));
   const userById = new Map(rawUserRows.map((user) => [user.id, user]));
+  const recipeMetadata: Record<string, { yieldServings: number; prepMinutes: number; steps: string; notes: string; targetFoodCostPercent: number }> = {};
+  const referenceUnitCosts: Record<string, number> = {};
+  if (needsMenuAdmin && scope === "costing") {
+    for (const row of settingRows) {
+      if (row.key.startsWith("recipe_ref_cost:")) {
+        const id = row.key.slice("recipe_ref_cost:".length);
+        const cents = Number(row.value);
+        if (id && Number.isSafeInteger(cents) && cents > 0 && cents <= 10_000_000) referenceUnitCosts[id] = cents;
+      } else if (row.key.startsWith("recipe_meta:")) {
+        const menuId = row.key.slice("recipe_meta:".length);
+        try {
+          const raw = JSON.parse(row.value) as Record<string, unknown>;
+          if (Number.isInteger(Number(raw.yieldServings)) && Number(raw.yieldServings) >= 1 && Number(raw.yieldServings) <= 200) {
+            recipeMetadata[menuId] = {
+              yieldServings: Number(raw.yieldServings),
+              prepMinutes: Number(raw.prepMinutes) || 0,
+              steps: typeof raw.steps === "string" ? raw.steps : "",
+              notes: typeof raw.notes === "string" ? raw.notes : "",
+              targetFoodCostPercent: Number(raw.targetFoodCostPercent) || 35,
+            };
+          }
+        } catch { /* Ignore malformed legacy metadata; never break the POS. */ }
+      }
+    }
+  }
   const receiptDateById = new Map(receiptRows.map((receipt) => [receipt.id, receipt.receivedAt]));
   const latestUnitCostByInventoryId = new Map<string, { inventoryItemId: string; unitCost: number; receivedAt: Date }>();
   for (const line of receiptItemRows) {
@@ -514,6 +539,7 @@ export async function GET(request: Request) {
     tables: tableRows.map((table) => management ? table : { id: table.id, number: table.number, zone: table.zone, seats: table.seats, status: table.status }),
     ...(!isLiveRefresh ? { menu: menuRows.map(withImage) } : {}),
     ...(needsMenuAdmin ? { menuAdmin: menuAdminRows.map(withImage), recipes: recipeRows } : {}),
+    ...(needsMenuAdmin && scope === "costing" ? { recipeMetadata, referenceUnitCosts } : {}),
     ...(needsUsers ? { users: userRows } : {}),
     orders: orderRows,
     items: itemRows,
@@ -1252,19 +1278,95 @@ export async function POST(request: Request) {
       return NextResponse.json({ ok: true });
     }
 
+    if (action === "setRecipeReferenceCost") {
+      if (!isManagement) throw new Error("เฉพาะผู้จัดการและอาจารย์เท่านั้น");
+      const inventoryItemId = String(body.inventoryItemId ?? "");
+      const [item] = await db.select({ id: inventoryItems.id, name: inventoryItems.name, active: inventoryItems.active })
+        .from(inventoryItems).where(eq(inventoryItems.id, inventoryItemId)).limit(1);
+      if (!item?.active) throw new Error("ไม่พบวัตถุดิบที่เปิดใช้งาน");
+      const baht = Number(body.unitCostBaht);
+      if (!Number.isFinite(baht) || baht <= 0 || baht > 100000) throw new Error("ราคาอ้างอิงต้องมากกว่า 0 และไม่เกิน 100,000 บาทต่อหน่วย");
+      const cents = Math.round(baht * 100);
+      await db.insert(appSettings).values({
+        key: "recipe_ref_cost:" + item.id, value: String(cents), updatedAt: now, updatedBy: profile.id,
+      }).onConflictDoUpdate({ target: appSettings.key, set: { value: String(cents), updatedAt: now, updatedBy: profile.id } });
+      await log(profile.id, "SET_RECIPE_REFERENCE_PRICE", item.name + " • " + baht.toFixed(2) + " บาท/หน่วย (ไม่เพิ่มสต๊อก)");
+      return NextResponse.json({ ok: true });
+    }
+
     if (action === "setRecipe") {
-      if (!managementRoles.has(profile.role)) throw new Error("เฉพาะอาจารย์หรือผู้จัดการเท่านั้น");
+      if (!isManagement) throw new Error("เฉพาะผู้จัดการและอาจารย์เท่านั้น");
       const menuItemId = Number(body.menuItemId);
-      const [menu] = await db.select().from(menuItems).where(eq(menuItems.id, menuItemId)).limit(1);
-      if (!menu) throw new Error("ไม่พบเมนู");
+      const [menu] = await db.select({ id: menuItems.id, name: menuItems.name, active: menuItems.active })
+        .from(menuItems).where(eq(menuItems.id, menuItemId)).limit(1);
+      if (!menu?.active) throw new Error("ไม่พบเมนูที่เปิดใช้งาน");
       const rawLines = Array.isArray(body.lines) ? body.lines : [];
+      if (rawLines.length > 100 || (!rawLines.length && Object.prototype.hasOwnProperty.call(body, "yieldServings"))) throw new Error("สูตรต้องมีวัตถุดิบ 1–100 รายการ");
+      // The enhanced editor enters TOTAL recipe quantities for one production batch.
+      // Database quantities remain PER SERVING so stock deduction stays compatible.
+      const hasBatchMetadata = Object.prototype.hasOwnProperty.call(body, "yieldServings");
+      const onlyIfMissing = body.onlyIfMissing === true;
+      if (onlyIfMissing && !hasBatchMetadata) throw new Error("นำเข้าต้องระบุจำนวนเสิร์ฟ");
+      if (onlyIfMissing) {
+        const [existingRecipe] = await db.select({ id: menuRecipes.id }).from(menuRecipes).where(eq(menuRecipes.menuItemId, menuItemId)).limit(1);
+        if (existingRecipe) throw new Error("เมนูมีสูตรอยู่แล้ว ไม่อนุญาตให้นำเข้าทับ");
+      }
+      const yieldServings = hasBatchMetadata ? Number(body.yieldServings) : 1;
+      if (!Number.isInteger(yieldServings) || yieldServings < 1 || yieldServings > 200) {
+        throw new Error("จำนวนเสิร์ฟต้องเป็นจำนวนเต็ม 1–200");
+      }
+      const seen = new Set<string>();
       const lines = rawLines.map((raw) => {
+        if (!raw || typeof raw !== "object") throw new Error("รายการวัตถุดิบไม่ถูกต้อง");
         const line = raw as Record<string, unknown>;
-        return { inventoryItemId: String(line.inventoryItemId), quantity: toMilliUnits(line.quantity, "ปริมาณสูตร") };
-      }).filter((line) => line.inventoryItemId);
-      await db.delete(menuRecipes).where(eq(menuRecipes.menuItemId, menuItemId));
-      if (lines.length) await db.insert(menuRecipes).values(lines.map((line) => ({ id: id("recipe"), menuItemId, ...line })));
-      await log(profile.id, "SET_RECIPE", `กำหนดสูตร ${menu.name} ${lines.length} วัตถุดิบ`);
+        const inventoryItemId = String(line.inventoryItemId ?? "");
+        if (!inventoryItemId || seen.has(inventoryItemId)) throw new Error("พบรหัสวัตถุดิบไม่ถูกต้องหรือซ้ำกัน");
+        seen.add(inventoryItemId);
+        const rawQuantity = Number(line.quantity);
+        if (!Number.isFinite(rawQuantity) || rawQuantity <= 0 || rawQuantity > 100000) throw new Error("ปริมาณวัตถุดิบไม่ถูกต้อง");
+        const quantity = toMilliUnits(rawQuantity / yieldServings, "ปริมาณวัตถุดิบต่อจาน");
+        if (quantity < 1) throw new Error("ปริมาณต่อจานต่ำกว่า 0.001 หน่วย กรุณาปรับปริมาณหรือจำนวนเสิร์ฟ");
+        return { inventoryItemId, quantity };
+      });
+      const ids = [...seen];
+      for (let i = 0; i < ids.length; i += 80) {
+        const chunk = ids.slice(i, i + 80);
+        const matched = await db.select({ id: inventoryItems.id }).from(inventoryItems)
+          .where(and(inArray(inventoryItems.id, chunk), eq(inventoryItems.active, true)));
+        if (matched.length !== chunk.length) throw new Error("มีวัตถุดิบบางรายการไม่อยู่ในสต๊อกหรือถูกปิดใช้งาน");
+      }
+
+      const recipeRows = lines.map((line) => ({ id: id("recipe"), menuItemId, ...line }));
+      const deleteOld = db.delete(menuRecipes).where(eq(menuRecipes.menuItemId, menuItemId));
+      const inserts = [];
+      for (let i = 0; i < recipeRows.length; i += 20) inserts.push(db.insert(menuRecipes).values(recipeRows.slice(i, i + 20)));
+      if (hasBatchMetadata) {
+        const prepMinutes = Number(body.prepMinutes ?? 0);
+        const targetFoodCostPercent = Number(body.targetFoodCostPercent ?? 35);
+        const steps = String(body.steps ?? "").trim();
+        const notes = String(body.notes ?? "").trim();
+        if (!Number.isInteger(prepMinutes) || prepMinutes < 0 || prepMinutes > 1440) throw new Error("เวลาเตรียมต้องอยู่ในช่วง 0–1,440 นาที");
+        if (!Number.isFinite(targetFoodCostPercent) || targetFoodCostPercent < 5 || targetFoodCostPercent > 80) throw new Error("เป้าหมาย Food Cost ต้องอยู่ในช่วง 5–80%");
+        if (steps.length > 6000 || notes.length > 1200) throw new Error("วิธีทำหรือหมายเหตุยาวเกินที่กำหนด");
+        const value = JSON.stringify({ yieldServings, prepMinutes, steps, notes, targetFoodCostPercent });
+        const metaSave = db.insert(appSettings).values({
+          key: "recipe_meta:" + menuItemId, value, updatedAt: now, updatedBy: profile.id,
+        }).onConflictDoUpdate({ target: appSettings.key, set: { value, updatedAt: now, updatedBy: profile.id } });
+        if (onlyIfMissing) {
+          // D1 batch is atomic. A concurrent recipe makes the NOT NULL guard fail
+          // before any new ingredient rows are written; imports never delete rows.
+          const guardedMeta = db.insert(appSettings).values({
+            key: "recipe_meta:" + menuItemId,
+            value: sql<string>`case when exists (select 1 from menu_recipes where menu_item_id = ${menuItemId}) then null else ${value} end`,
+            updatedAt: now, updatedBy: profile.id,
+          }).onConflictDoUpdate({ target: appSettings.key, set: { value, updatedAt: now, updatedBy: profile.id } });
+          await db.batch([guardedMeta, ...inserts]);
+        } else await db.batch([deleteOld, ...inserts, metaSave]);
+      } else {
+        // Older menu-editor clients still submit quantities directly per serving.
+        await db.batch([deleteOld, ...inserts, db.delete(appSettings).where(eq(appSettings.key, "recipe_meta:" + menuItemId))]);
+      }
+      await log(profile.id, "SET_RECIPE", "กำหนดสูตร " + menu.name + " " + lines.length + " วัตถุดิบ" + (hasBatchMetadata ? " • " + yieldServings + " เสิร์ฟ" : ""));
       return NextResponse.json({ ok: true });
     }
 
