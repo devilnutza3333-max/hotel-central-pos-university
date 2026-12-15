@@ -3,6 +3,7 @@
 import { useState } from "react";
 import type { InventoryItem, ManagedMenuItem, MenuRecipe } from "./management-panels";
 import type { RecipeCostingAction } from "./recipe-costing-panel";
+import { readXlsxRows, readDocxRows } from "./recipe-office-reader";
 
 type ItemLine = { inventoryItemId: string; quantity: number };
 type Preview = { menu: ManagedMenuItem; lines: ItemLine[]; errors: string[]; existing: boolean };
@@ -70,11 +71,12 @@ export default function RecipeFileImport({ menus, inventory, recipes, working, o
   async function readFile(file?: File) {
     setPreview([]); setGlobalErrors([]); setReplaceExisting(false); setResult("");
     if (!file) return;
-    if (!/\.(csv|tsv|txt)$/i.test(file.name) || file.size > 1024 * 1024) {
-      setGlobalErrors(["รองรับไฟล์ CSV, TSV หรือ TXT ขนาดไม่เกิน 1 MB (UTF-8)"]); return;
+    if (!/\.(csv|tsv|txt|xlsx|docx)$/i.test(file.name) || file.size > 5 * 1024 * 1024) {
+      setGlobalErrors(["รองรับไฟล์ CSV, TSV, TXT, XLSX และ DOCX ขนาดไม่เกิน 5 MB"]); return;
     }
     try {
-      const rows = parseDelimited(await file.text());
+      const ext = file.name.split(".").pop()?.toLowerCase();
+      const rows = ext === "xlsx" ? await readXlsxRows(file) : ext === "docx" ? await readDocxRows(file) : parseDelimited(await file.text());
       if (rows.length < 2 || rows.length > 5001) throw new Error("ต้องมีหัวตารางและข้อมูลไม่เกิน 5,000 แถว");
       const headers = rows[0].map(clean);
       const index = (field: keyof typeof headerNames) => headers.findIndex(h => headerNames[field].includes(h));
@@ -126,9 +128,9 @@ export default function RecipeFileImport({ menus, inventory, recipes, working, o
   }
   return <section style={{ border: "1px solid #cbded8", borderRadius: 12, padding: 14, background: "#f7fcfa", marginBottom: 14 }}>
     <h3 style={{ fontSize: 15, fontWeight: 800, marginBottom: 6 }}>นำเข้าสูตรอาหารจากไฟล์</h3>
-    <p style={{ fontSize: 12, marginBottom: 10 }}>นำเข้าหลายสูตรพร้อมกันจาก CSV/TSV โดยจับคู่กับเมนูและวัตถุดิบในสต๊อกที่มีอยู่แล้ว ตรวจสอบก่อนบันทึก (ยังไม่รองรับ PDF/Word/ภาพ)</p>
+    <p style={{ fontSize: 12, marginBottom: 10 }}>นำเข้าหลายสูตรจาก Excel (.xlsx), Word (.docx) แบบตาราง และ CSV/TSV โดยจับคู่กับเมนูและวัตถุดิบในสต๊อก ตรวจสอบก่อนบันทึก (PDF/รูปภาพยังไม่รองรับ)</p>
     <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center" }}>
-      <input aria-label="เลือกไฟล์สูตรอาหาร" type="file" accept=".csv,.tsv,.txt,text/csv,text/tab-separated-values" disabled={saving} onChange={e => void readFile(e.target.files?.[0])} style={{ fontSize: 12, maxWidth: "100%" }}/>
+      <input aria-label="เลือกไฟล์สูตรอาหาร" type="file" accept=".csv,.tsv,.txt,.xlsx,.docx,text/csv,text/tab-separated-values" disabled={saving} onChange={e => void readFile(e.target.files?.[0])} style={{ fontSize: 12, maxWidth: "100%" }}/>
       <button type="button" onClick={downloadTemplate} style={{ padding: "8px 12px", border: "1px solid #7fa99f", borderRadius: 8, fontSize: 12 }}>ดาวน์โหลดไฟล์ตัวอย่าง</button>
     </div>
     {globalErrors.map((e, i) => <p key={i} role="alert" style={{ color: "#a33131", fontSize: 12 }}>{e}</p>)}
