@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import type { InventoryItem, ManagedMenuItem, MenuRecipe } from "./management-panels";
-import type { RecipeCostingAction } from "./recipe-costing-panel";
+type RecipeCostingAction = (body: {action: "setRecipe"; menuItemId: number; lines: Array<{inventoryItemId: string; quantity: number}>}) => Promise<boolean>;
 import { readXlsxRows, readDocxRows } from "./recipe-office-reader";
 
 type ItemLine = { inventoryItemId: string; quantity: number };
