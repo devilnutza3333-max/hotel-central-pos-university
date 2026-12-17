@@ -1309,7 +1309,7 @@ export async function POST(request: Request) {
       let nextMenuId=Math.max(0,...existingMenus.map(m=>m.id))+1;
       const createdMenus=new Map<string,{id:number;name:string;active:boolean}>();
       const existingStock = await db.select({id:inventoryItems.id,name:inventoryItems.name,sku:inventoryItems.sku,unit:inventoryItems.unit,active:inventoryItems.active}).from(inventoryItems);
-      const batchQueries: Parameters<typeof db.batch>[0] = [];
+      const batchQueries = [] as unknown as Parameters<typeof db.batch>[0];
       const newStock = new Map<string,{id:string;name:string;unit:"kg"|"liter"|"unit"|"pack";sku:string}>();
       const normalizedName = (name:string) => name.trim().normalize("NFC").toLocaleLowerCase("th").replace(/\s+/g,"");
       const seenMenuIds = new Set<number>();
