@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import type { InventoryItem, ManagedMenuItem, MenuRecipe } from "./management-panels";
 type RecipeCostingAction = (body: {action: "setRecipe"; menuItemId: number; lines: Array<{inventoryItemId: string; quantity: number}>}) => Promise<boolean>;
 import { readXlsxRows, readDocxRows } from "./recipe-office-reader";
@@ -63,6 +63,8 @@ export default function RecipeFileImport({ menus, inventory, recipes, working, o
   menus: ManagedMenuItem[]; inventory: InventoryItem[]; recipes: MenuRecipe[];
   working: boolean; onAction: RecipeCostingAction;
 }) {
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const [selectedFileName, setSelectedFileName] = useState("");
   const [preview, setPreview] = useState<Preview[]>([]);
   const [globalErrors, setGlobalErrors] = useState<string[]>([]);
   const [replaceExisting, setReplaceExisting] = useState(false);
@@ -70,6 +72,7 @@ export default function RecipeFileImport({ menus, inventory, recipes, working, o
   const [result, setResult] = useState("");
   async function readFile(file?: File) {
     setPreview([]); setGlobalErrors([]); setReplaceExisting(false); setResult("");
+    setSelectedFileName(file?.name ?? "");
     if (!file) return;
     if (!/\.(csv|tsv|txt|xlsx|docx)$/i.test(file.name) || file.size > 5 * 1024 * 1024) {
       setGlobalErrors(["รองรับไฟล์ CSV, TSV, TXT, XLSX และ DOCX ขนาดไม่เกิน 5 MB"]); return;
@@ -129,10 +132,19 @@ export default function RecipeFileImport({ menus, inventory, recipes, working, o
   return <section style={{ border: "1px solid #cbded8", borderRadius: 12, padding: 14, background: "#f7fcfa", marginBottom: 14 }}>
     <h3 style={{ fontSize: 15, fontWeight: 800, marginBottom: 6 }}>นำเข้าสูตรอาหารจากไฟล์</h3>
     <p style={{ fontSize: 12, marginBottom: 10 }}>นำเข้าหลายสูตรจาก Excel (.xlsx), Word (.docx) แบบตาราง และ CSV/TSV โดยจับคู่กับเมนูและวัตถุดิบในสต๊อก ตรวจสอบก่อนบันทึก (PDF/รูปภาพยังไม่รองรับ)</p>
-    <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center" }}>
-      <input aria-label="เลือกไฟล์สูตรอาหาร" type="file" accept=".csv,.tsv,.txt,.xlsx,.docx,text/csv,text/tab-separated-values" disabled={saving} onChange={e => void readFile(e.target.files?.[0])} style={{ fontSize: 12, maxWidth: "100%" }}/>
-      <button type="button" onClick={downloadTemplate} style={{ padding: "8px 12px", border: "1px solid #7fa99f", borderRadius: 8, fontSize: 12 }}>ดาวน์โหลดไฟล์ตัวอย่าง</button>
+    <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 240px), 1fr))", gap: 12, marginTop: 16 }}>
+      <input ref={fileInputRef} aria-label="เลือกไฟล์สูตรอาหารจากอุปกรณ์" type="file" accept=".csv,.tsv,.txt,.xlsx,.docx,text/csv,text/tab-separated-values" disabled={saving} onChange={e => { void readFile(e.target.files?.[0]); e.target.value = ""; }} style={{ position: "absolute", width: 1, height: 1, opacity: 0, overflow: "hidden" }} tabIndex={-1}/>
+      <button type="button" disabled={saving} onClick={() => fileInputRef.current?.click()} style={{ display: "flex", minHeight: 56, justifyContent: "center", alignItems: "center", padding: "14px 18px", background: "#087b69", color: "#fff", border: "1px solid #087b69", borderRadius: 12, fontSize: 16, fontWeight: 800, cursor: "pointer" }}>
+        ↑ เลือกไฟล์สูตรอาหารเพื่อนำเข้า
+      </button>
+      <button type="button" onClick={downloadTemplate} style={{ display: "flex", minHeight: 56, justifyContent: "center", alignItems: "center", padding: "14px 18px", background: "#fff", color: "#087b69", border: "2px solid #087b69", borderRadius: 12, fontSize: 16, fontWeight: 800, cursor: "pointer" }}>
+        ↓ ดาวน์โหลดแบบฟอร์มสูตร CSV
+      </button>
     </div>
+    <p role="status" style={{ margin: "10px 0 0", color: "#255a50", fontSize: 13 }}>
+      {selectedFileName ? `ไฟล์ที่เลือก: ${selectedFileName}` : "ยังไม่ได้เลือกไฟล์ • รองรับ Excel, Word, CSV/TSV"}
+    </p>
+    <p style={{ margin: "6px 0 0", color: "#526e67", fontSize: 12 }}>ปุ่มสีเขียวใช้เลือกสูตรที่มีอยู่แล้วในเครื่อง ส่วนปุ่มสีขาวใช้ดาวน์โหลดแบบฟอร์มตัวอย่างเพื่อกรอกสูตรก่อนอัปโหลด</p>
     {globalErrors.map((e, i) => <p key={i} role="alert" style={{ color: "#a33131", fontSize: 12 }}>{e}</p>)}
     {preview.length > 0 && <div style={{ marginTop: 12 }}>
       <strong style={{ fontSize: 12 }}>ตัวอย่างก่อนนำเข้า: {preview.length} สูตร</strong>
