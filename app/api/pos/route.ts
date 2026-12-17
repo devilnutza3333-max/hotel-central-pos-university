@@ -627,7 +627,7 @@ export async function POST(request: Request) {
   const clientRequestId = String(body.clientRequestId ?? "");
 
   try {
-    if (/^[a-f0-9-]{20,64}$/i.test(clientRequestId)) {
+    if (action !== "autoImportRecipes" && /^[a-f0-9-]{20,64}$/i.test(clientRequestId)) {
       const [duplicate] = await db.select({ id: actionRequests.id }).from(actionRequests).where(eq(actionRequests.id, clientRequestId)).limit(1);
       if (duplicate) return NextResponse.json({ ok: true, duplicate: true });
       await db.insert(actionRequests).values({ id: clientRequestId, actorId: profile.id, action, createdAt: now });
@@ -1306,6 +1306,8 @@ export async function POST(request: Request) {
       const batches = body.batches;
       if (!Array.isArray(batches) || !batches.length || batches.length > 15) throw new Error("นำเข้าได้ครั้งละ 1–15 สูตร");
       const existingMenus = await db.select({id:menuItems.id,name:menuItems.name,active:menuItems.active}).from(menuItems);
+      let nextMenuId=Math.max(0,...existingMenus.map(m=>m.id))+1;
+      const createdMenus=new Map<string,{id:number;name:string;active:boolean}>();
       const existingStock = await db.select({id:inventoryItems.id,name:inventoryItems.name,sku:inventoryItems.sku,unit:inventoryItems.unit,active:inventoryItems.active}).from(inventoryItems);
       const batchQueries: Parameters<typeof db.batch>[0] = [];
       const newStock = new Map<string,{id:string;name:string;unit:"kg"|"liter"|"unit"|"pack";sku:string}>();
@@ -1315,8 +1317,24 @@ export async function POST(request: Request) {
       for (const rawBatch of batches) {
         if (!rawBatch || typeof rawBatch !== "object") throw new Error("รูปแบบสูตรไม่ถูกต้อง");
         const batch=rawBatch as Record<string,unknown>;
-        const menuId=Number(batch.menuItemId);
-        const menu=existingMenus.find(m=>m.id===menuId&&m.active);
+        let menuId=Number(batch.menuItemId);
+        let menu=existingMenus.find(m=>m.id===menuId&&m.active);
+        if(!menu) {
+          if(!Boolean(body.allowCreateMenus))throw new Error("ต้องยืนยันสร้างเมนูใหม่แบบยังไม่เปิดขาย");
+          const name=requiredText(batch.menuName,"ชื่อเมนู",100);
+          const key=normalizedName(name);
+          if(existingMenus.some(m=>normalizedName(m.name)===key))throw new Error("มีเมนูชื่อเดียวกันอยู่แล้ว กรุณาเปิดใช้งานหรือจับคู่: "+name);
+          if(!createdMenus.has(key)) {
+            const candidate={id:nextMenuId++,name,active:true};
+            createdMenus.set(key,candidate);
+            batchQueries.push(db.insert(menuItems).values({
+              id:candidate.id,name,category:"นำเข้ารอตรวจสอบ",price:0,description:"นำเข้าจากสูตร • โปรดกำหนดราคาขายก่อนเปิดขาย",
+              active:true,available:false
+            }));
+          }
+          menu=createdMenus.get(key);
+          menuId=menu!.id;
+        }
         if(!menu||seenMenuIds.has(menuId))throw new Error("เมนูไม่ถูกต้องหรือซ้ำ");
         seenMenuIds.add(menuId);
         const servings=Number(batch.servings??1);
@@ -1378,6 +1396,7 @@ export async function POST(request: Request) {
       }
       if(importedLines>250)throw new Error("จำนวนวัตถุดิบรวมเกิน 250 รายการต่อครั้ง");
       if(newStock.size>100)throw new Error("จำนวนวัตถุดิบใหม่เกิน 100 รายการ");
+      if(createdMenus.size>15)throw new Error("จำนวนเมนูใหม่เกิน 15 เมนู");
       if(newStock.size&&!Boolean(body.allowCreateInventory))throw new Error("ต้องยืนยันการสร้างรายการวัตถุดิบใหม่ที่มีสต๊อกเป็นศูนย์");
       const inventoryWrites=[...newStock.values()].map(item=>db.insert(inventoryItems).values({
         ...item,currentStock:0,minimumStock:0,active:true,createdAt:now,updatedAt:now
@@ -1385,7 +1404,7 @@ export async function POST(request: Request) {
       // D1 batch executes the complete sequence atomically, so an invalid recipe will not leave phantom inventory.
       await db.batch([...inventoryWrites,...batchQueries] as Parameters<typeof db.batch>[0]);
       await log(profile.id,"AUTO_IMPORT_RECIPES","นำเข้าสูตรอัตโนมัติ "+batches.length+" สูตร "+importedLines+" วัตถุดิบ สร้างวัตถุดิบใหม่ "+newStock.size+" รายการ (สต๊อก 0)");
-      return NextResponse.json({ok:true,importedRecipes:batches.length,createdInventory:newStock.size});
+      return NextResponse.json({ok:true,importedRecipes:batches.length,createdInventory:newStock.size,createdMenus:createdMenus.size});
     }
 
     if (action === "setRecipe") {
