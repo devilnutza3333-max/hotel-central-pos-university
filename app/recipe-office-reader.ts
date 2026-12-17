@@ -134,7 +134,22 @@ export async function readDocxRows(file: File): Promise<string[][]> {
     if (!servingsMatch) throw new Error("ไม่พบจำนวนเสิร์ฟในการ์ด Word กรุณาระบุ เช่น 4 ที่ เพื่อแปลงปริมาณต่อจาน");
     const servings = Number(servingsMatch[1]);
     if (!Number.isInteger(servings) || servings < 1 || servings > 200) throw new Error("จำนวนเสิร์ฟในการ์ดต้องอยู่ระหว่าง 1–200 ที่");
-    const converted: string[][] = [["menu", "ingredient", "quantity", "unit", "servings"]];
+    const afterTable: string[] = [];
+    let seenTable=false;
+    for(const child of [...body.children]){
+      if(child===tables[0]){seenTable=true;continue;}
+      if(seenTable&&child.localName==="p"){
+        const line=localDescendants(child,"t").map(t=>t.textContent??"").join("").trim();
+        if(line)afterTable.push(line);
+      }
+    }
+    const methodStart=afterTable.findIndex(x=>/^(?:2[.]|วิธีทำ|method)/i.test(x));
+    const qualityStart=afterTable.findIndex((x,i)=>i>methodStart&&/^(?:3[.]|จุดควบคุมคุณภาพ|quality control)/i.test(x));
+    const method=methodStart>=0?
+      afterTable.slice(methodStart+1,qualityStart>=0?qualityStart:undefined).join("\n").slice(0,6000):"";
+    const quality=qualityStart>=0?afterTable.slice(qualityStart+1).join("\n").slice(0,1200):"";
+    const prep=Number(intro.join(" ").match(/เตรียม\s*(\d{1,4})\s*นาที/)?.[1]??0);
+    const converted: string[][] = [["menu", "ingredient", "quantity", "unit", "servings", "steps", "notes", "prep_minutes"]];
     for (let i = 1; i < rows.length; i++) {
       const [rawIngredient, rawQty, rawUnit] = rows[i];
       if (!rawIngredient?.trim() || !rawQty?.trim()) continue;
@@ -143,7 +158,7 @@ export async function readDocxRows(file: File): Promise<string[][]> {
       if (!Number.isFinite(qty) || qty <= 0) throw new Error(`แถว ${i+1} มีปริมาณไม่ถูกต้อง`);
       const unit = (rawUnit ?? "").trim().match(/^(กรัม|มิลลิลิตร|กิโลกรัม|กก\.?|ลิตร|ชิ้น|ฟอง|แพ็ก|แพ็ค|kg|g|ml|l)(?=\s|$|\()/i)?.[1] ?? "";
       if (!unit) throw new Error(`แถว ${i+1} ไม่รู้จักหน่วย: ${rawUnit ?? ""}`);
-      converted.push([recipeName, name, String(qty), unit, String(servings)]);
+      converted.push([recipeName, name, String(qty), unit, String(servings), method, quality, String(prep)]);
     }
     if (converted.length < 2) throw new Error("การ์ดสูตรนี้ไม่มีรายการวัตถุดิบที่อ่านได้");
     return converted;
