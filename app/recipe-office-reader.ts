@@ -134,16 +134,16 @@ export async function readDocxRows(file: File): Promise<string[][]> {
     if (!servingsMatch) throw new Error("ไม่พบจำนวนเสิร์ฟในการ์ด Word กรุณาระบุ เช่น 4 ที่ เพื่อแปลงปริมาณต่อจาน");
     const servings = Number(servingsMatch[1]);
     if (!Number.isInteger(servings) || servings < 1 || servings > 200) throw new Error("จำนวนเสิร์ฟในการ์ดต้องอยู่ระหว่าง 1–200 ที่");
-    const converted: string[][] = [["menu", "ingredient", "quantity", "unit"]];
+    const converted: string[][] = [["menu", "ingredient", "quantity", "unit", "servings"]];
     for (let i = 1; i < rows.length; i++) {
       const [rawIngredient, rawQty, rawUnit] = rows[i];
       if (!rawIngredient?.trim() || !rawQty?.trim()) continue;
       const name = rawIngredient.split(/\s+\/\s+/)[0].trim();
-      const qty = Number(rawQty.replace(/,/g, "").trim()) / servings;
+      const qty = Number(rawQty.replace(/,/g, "").trim());
       if (!Number.isFinite(qty) || qty <= 0) throw new Error(`แถว ${i+1} มีปริมาณไม่ถูกต้อง`);
       const unit = (rawUnit ?? "").trim().match(/^(กรัม|มิลลิลิตร|กิโลกรัม|กก\.?|ลิตร|ชิ้น|ฟอง|แพ็ก|แพ็ค|kg|g|ml|l)(?=\s|$|\()/i)?.[1] ?? "";
       if (!unit) throw new Error(`แถว ${i+1} ไม่รู้จักหน่วย: ${rawUnit ?? ""}`);
-      converted.push([recipeName, name, String(Number(qty.toFixed(6))), unit]);
+      converted.push([recipeName, name, String(qty), unit, String(servings)]);
     }
     if (converted.length < 2) throw new Error("การ์ดสูตรนี้ไม่มีรายการวัตถุดิบที่อ่านได้");
     return converted;
