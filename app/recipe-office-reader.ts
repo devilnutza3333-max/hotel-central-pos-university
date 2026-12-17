@@ -156,7 +156,7 @@ export async function readDocxRows(file: File): Promise<string[][]> {
       const name = rawIngredient.split(/\s+\/\s+/)[0].trim();
       const qty = Number(rawQty.replace(/,/g, "").trim());
       if (!Number.isFinite(qty) || qty <= 0) throw new Error(`แถว ${i+1} มีปริมาณไม่ถูกต้อง`);
-      const unit = (rawUnit ?? "").trim().match(/^(กรัม|มิลลิลิตร|กิโลกรัม|กก\.?|ลิตร|ชิ้น|ฟอง|แพ็ก|แพ็ค|kg|g|ml|l)(?=\s|$|\()/i)?.[1] ?? "";
+      const unit = (rawUnit ?? "").trim().match(/^(ช้อนโต๊ะ|ช้อนชา|กรัม|มิลลิลิตร|กิโลกรัม|กก\.?|ลิตร|ชิ้น|ฟอง|แพ็ก|แพ็ค|tbsp|tsp|kg|g|ml|l)(?=\s|$|\()/i)?.[1] ?? "";
       if (!unit) throw new Error(`แถว ${i+1} ไม่รู้จักหน่วย: ${rawUnit ?? ""}`);
       converted.push([recipeName, name, String(qty), unit, String(servings), method, quality, String(prep)]);
     }
