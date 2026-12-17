@@ -1,3 +1,4 @@
+import { extractRecipeServings } from "./recipe-card-metadata.mjs";
 /**
  * Browser-only Office import. No external uploads or API keys.
  * Supports unencrypted ZIP-based XLSX/DOCX documents with standard deflate entries.
@@ -162,6 +163,40 @@ export async function readDocxRows(file: File): Promise<string[][]> {
     }
     if (converted.length < 2) throw new Error("การ์ดสูตรนี้ไม่มีรายการวัตถุดิบที่อ่านได้");
     return converted;
+  }
+  // Word tables with explicit "menu, ingredient, quantity, unit" also belong to recipe
+  // cards. Their yield/method may be outside the table (e.g. "4 ที่" in the title).
+  // Preserve those rather than silently assuming one serving.
+  if (head[0] === "menu" && head[1] === "ingredient" &&
+      ["quantity", "qty", "ปริมาณ"].includes(head[2]) && ["unit", "หน่วย"].includes(head[3]) &&
+      !head.includes("servings")) {
+    const body = localDescendants(doc.documentElement, "body")[0] ?? doc.documentElement;
+    const paragraphs = (beforeTable:boolean) => {
+      const values:string[]=[];let passed=false;
+      for(const child of [...body.children]) {
+        if(child===tables[0]) {passed=true;continue;}
+        if(child.localName!=="p"||passed===beforeTable)continue;
+        const line=localDescendants(child,"t").map(t=>t.textContent??"").join("").trim();
+        if(line)values.push(line);
+      }
+      return values;
+    };
+    const intro=paragraphs(true), remaining=paragraphs(false);
+    const foundServings=extractRecipeServings(intro);
+    if(foundServings!==null) {
+      const servings=foundServings;
+      if(!Number.isInteger(servings)||servings<1||servings>200)throw new Error("จำนวนเสิร์ฟที่ระบุบน Word ไม่ถูกต้อง");
+      const methodStart=remaining.findIndex(x=>/^(?:2[.]|วิธีทำ|method)/i.test(x));
+      const qualityStart=remaining.findIndex((x,i)=>i>methodStart&&/^(?:3[.]|จุดควบคุมคุณภาพ|quality control)/i.test(x));
+      const method=methodStart>=0?remaining.slice(methodStart+1,qualityStart>=0?qualityStart:undefined).join("\n").slice(0,6000):"";
+      const quality=qualityStart>=0?remaining.slice(qualityStart+1).join("\n").slice(0,1200):"";
+      const prep=Number(intro.join(" ").match(/เตรียม\s*(\d{1,4})\s*นาที/)?.[1]??0);
+      const cook=Number(intro.join(" ").match(/ปรุง\s*(\d{1,4})\s*นาที/)?.[1]??0);
+      return [
+        [...rows[0],"servings","steps","notes","prep_minutes"],
+        ...rows.slice(1).map(row=>[...row,String(servings),method,quality,String(prep+cook)])
+      ];
+    }
   }
   return rows;
 }

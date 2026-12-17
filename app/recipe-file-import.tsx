@@ -5,6 +5,7 @@ import type { InventoryItem, ManagedMenuItem, MenuRecipe } from "./management-pa
 type RecipeCostingAction = (body: Record<string,unknown>) => Promise<boolean>;
 import { readXlsxRows, readDocxRows } from "./recipe-office-reader";
 import { importedRecipeUnit } from "./recipe-measures.mjs";
+import { massToInventoryUnits } from "./recipe-stock-measures.mjs";
 import { splitIngredientAlternatives, resolveIngredientAlternative } from "./recipe-alternatives.mjs";
 
 type ItemLine = { inventoryItemId: string; quantity: number };
@@ -111,6 +112,7 @@ export default function RecipeFileImport({ menus, inventory, recipes, working, o
   const [createMissingAccepted,setCreateMissingAccepted]=useState(false);
   const [createMenusAccepted,setCreateMenusAccepted]=useState(false);
   const [alternativeSelections,setAlternativeSelections]=useState<Record<string,string>>({});
+  const [stockUnitWeights,setStockUnitWeights]=useState<Record<string,string>>({});
   const [autoRunning,setAutoRunning]=useState(false);
 
   function processRows(rows: string[][], menuMaps: Record<string,string>, ingredientMaps: Record<string,string>) {
@@ -165,7 +167,7 @@ export default function RecipeFileImport({ menus, inventory, recipes, working, o
   async function readFile(file?: File) {
     setPreview([]);setSourceRows([]);setGlobalErrors([]);setReplaceExisting(false);setResult("");
     setMenuOverrides({});setIngredientOverrides({});setUnmatchedMenus([]);setUnmatchedIngredients([]);
-    setDocxCard(false);setRoundingAccepted(false);setCreateMissingAccepted(false);setCreateMenusAccepted(false);setAlternativeSelections({});setSelectedFileName(file?.name ?? "");
+    setDocxCard(false);setRoundingAccepted(false);setCreateMissingAccepted(false);setCreateMenusAccepted(false);setAlternativeSelections({});setStockUnitWeights({});setSelectedFileName(file?.name ?? "");
     if(!file)return;
     if(!/\.(csv|tsv|txt|xlsx|docx)$/i.test(file.name)||file.size>5*1024*1024) {
       setGlobalErrors(["รองรับ CSV, TSV, TXT, XLSX และ DOCX ขนาดไม่เกิน 5 MB"]);return;
@@ -219,11 +221,21 @@ export default function RecipeFileImport({ menus, inventory, recipes, working, o
       const chosen=inventory.find(x=>x.active&&x.id===ingredientOverrides[clean(sourceIngredient)]) ??
         safeUniqueMatch(inventory.filter(x=>x.active),ingredient,x=>[x.name,x.sku]);
       const unitString=ui<0?"":row[ui]??"";
-      const stockUnit=chosen?.unit??inferredStockUnit(unitString);
-      if(!stockUnit){warnings.push("แถว "+(rowNumber+1)+": ไม่ทราบหน่วยของ "+ingredient);continue;}
+      const expectedUnit=inferredStockUnit(unitString);
+      const stockUnit=chosen?.unit??expectedUnit;
+      if(!stockUnit||!expectedUnit){warnings.push("แถว "+(rowNumber+1)+": ไม่ทราบหน่วยของ "+ingredient+" ("+unitString+")");continue;}
       if(!chosen&&/(?:หรือ|\bor\b|\/)/i.test(ingredient)){warnings.push("แถว "+(rowNumber+1)+": วัตถุดิบมีทางเลือก ต้องระบุให้ชัด: "+ingredient);continue;}
       try {
-        const qty=normalizedQuantity(row[qi]??"",unitString,stockUnit);
+        const measuredWeight=stockUnitWeights[clean(sourceIngredient)];
+        if(chosen&&expectedUnit!==stockUnit&&!(expectedUnit==="kg"&&(stockUnit==="unit"||stockUnit==="pack"))) {
+          warnings.push("แถว "+(rowNumber+1)+": "+ingredient+" ในสูตรใช้หน่วย "+unitString+" แต่สต๊อกใช้ "+stockUnit+" • โปรดตรวจหน่วยของรายการสต๊อก");continue;
+        }
+        if(chosen&&expectedUnit==="kg"&&(stockUnit==="unit"||stockUnit==="pack")&&!Number(measuredWeight)) {
+          warnings.push("แถว "+(rowNumber+1)+": "+ingredient+" สูตรใช้กรัม แต่สต๊อกนับเป็น "+(stockUnit==="pack"?"แพ็ก":"ชิ้น")+" • กรุณาระบุน้ำหนักจริงต่อ 1 หน่วยสต๊อกด้านล่าง");continue;
+        }
+        const qty=(chosen&&expectedUnit==="kg"&&(stockUnit==="unit"||stockUnit==="pack"))
+          ?massToInventoryUnits(row[qi]??"",unitString,measuredWeight)
+          :normalizedQuantity(row[qi]??"",unitString,stockUnit);
         if(Math.abs(qty/servings*1000-Math.round(qty/servings*1000))>1e-6)rounding=true;
         const next:AutoLine=chosen?{inventoryItemId:chosen.id,stockUnit,quantity:qty}:{name:ingredient,stockUnit,quantity:qty};
         if(batch.lines.some(x=>x.inventoryItemId&&x.inventoryItemId===next.inventoryItemId||
@@ -247,6 +259,24 @@ export default function RecipeFileImport({ menus, inventory, recipes, working, o
       if(options.length&&!distinct.has(clean(name))) distinct.set(clean(name),{name,options});
     }
     return [...distinct.values()];
+  })();
+  const incompatibleStockItems=(()=>{
+    if(sourceRows.length<2)return [] as {name:string;stockName:string;fileUnit:string;stockUnit:InventoryItem["unit"]}[];
+    const headers=sourceRows[0].map(clean);
+    const ingredientCol=headers.findIndex(h=>headerNames.ingredient.includes(h));
+    const unitCol=headers.findIndex(h=>headerNames.unit.includes(h));
+    if(ingredientCol<0||unitCol<0)return [];
+    const unique=new Map<string,{name:string;stockName:string;fileUnit:string;stockUnit:InventoryItem["unit"]}>();
+    for(const row of sourceRows.slice(1)){
+      const name=(row[ingredientCol]??"").trim(),fileUnit=(row[unitCol]??"").trim();
+      if(!name)continue;
+      const chosen=inventory.find(i=>i.active&&i.id===ingredientOverrides[clean(name)]) ??
+        safeUniqueMatch(inventory.filter(i=>i.active),name,i=>[i.name,i.sku]);
+      const expected=inferredStockUnit(fileUnit);
+      if(chosen&&expected&&chosen.unit!==expected&&!unique.has(clean(name)))
+        unique.set(clean(name),{name,stockName:chosen.name,fileUnit,stockUnit:chosen.unit});
+    }
+    return [...unique.values()];
   })();
   const autoPlan=buildAutoPlan();
   async function applyAutomatic() {
@@ -320,6 +350,20 @@ export default function RecipeFileImport({ menus, inventory, recipes, working, o
         </select>
         <small style={{display:"block",marginTop:6}}>ระบบจะใช้ตัวเลือกนี้กับสูตรทั้งหมดที่อ้างถึงข้อความเดียวกัน โดยไม่เลือกแทนโดยอัตโนมัติ</small>
       </label>)}
+      {incompatibleStockItems.map(item=><div key={item.name} role="group" style={{border:"1px solid #e2c49b",background:"#fff9ef",borderRadius:10,padding:12,margin:"12px 0"}}>
+        <strong style={{fontSize:13}}>ตรวจหน่วยวัตถุดิบ: {item.name}</strong>
+        <p style={{fontSize:12,margin:"5px 0"}}>ไฟล์สูตรใช้ {item.fileUnit} แต่รายการสต๊อก “{item.stockName}” ใช้ {item.stockUnit==="unit"?"ชิ้น":item.stockUnit==="pack"?"แพ็ก":item.stockUnit==="kg"?"กิโลกรัม":"ลิตร"} — ระบบไม่สามารถเดาน้ำหนักต่อหน่วยได้</p>
+        {(item.stockUnit==="unit"||item.stockUnit==="pack")&&inferredStockUnit(item.fileUnit)==="kg"
+          ?<label style={{display:"block",fontSize:12}}>
+            น้ำหนักที่ชั่งได้ต่อ 1 {item.stockUnit==="pack"?"แพ็ก":"หน่วยสต๊อก"} (กรัม)
+            <input aria-label={"น้ำหนักต่อหนึ่งหน่วยสต๊อก "+item.name} type="number" min="0.001" max="1000000" step="0.001" placeholder="กรอกน้ำหนักจริง เช่น 125"
+              value={stockUnitWeights[clean(item.name)]??""}
+              onChange={e=>setStockUnitWeights(old=>({...old,[clean(item.name)]:e.target.value}))}
+              style={{display:"block",width:"100%",padding:12,border:"1px solid #cbb388",borderRadius:8,background:"white",fontSize:14,marginTop:7}}/>
+            <small>เช่น ถ้าไข่ปลา 1 หน่วยในสต๊อกชั่งได้ 125 กรัม สูตรใช้ 250 กรัม = 2 หน่วยสำหรับทั้งชุด • ต้องชั่งน้ำหนักจริงก่อนบันทึก</small>
+          </label>
+          :<p style={{fontSize:12,color:"#9a3129"}}>หน่วยไม่ใช่ประเภทเดียวกัน กรุณาปรับข้อมูลหน่วยในสต๊อกให้ตรงกับเอกสารก่อนนำเข้า</p>}
+      </div>)}
       {autoPlan.warnings.length>0?<div role="alert" style={{color:"#8b291d",fontSize:12}}>
         <b>ต้องแก้ข้อมูลที่ไม่ชัดเจนก่อนบันทึกอัตโนมัติ</b>
         {autoPlan.warnings.slice(0,20).map((w,i)=><p key={i}>{w}</p>)}
