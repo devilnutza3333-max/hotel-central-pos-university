@@ -1301,6 +1301,88 @@ export async function POST(request: Request) {
       return NextResponse.json({ ok: true });
     }
 
+    if (action === "autoImportRecipes") {
+      if (!isManagement) throw new Error("เฉพาะอาจารย์และผู้จัดการเท่านั้น");
+      const batches = body.batches;
+      if (!Array.isArray(batches) || !batches.length || batches.length > 15) throw new Error("นำเข้าได้ครั้งละ 1–15 สูตร");
+      const existingMenus = await db.select({id:menuItems.id,name:menuItems.name,active:menuItems.active}).from(menuItems);
+      const existingStock = await db.select({id:inventoryItems.id,name:inventoryItems.name,sku:inventoryItems.sku,unit:inventoryItems.unit,active:inventoryItems.active}).from(inventoryItems);
+      const batchQueries: Parameters<typeof db.batch>[0] = [];
+      const newStock = new Map<string,{id:string;name:string;unit:"kg"|"liter"|"unit"|"pack";sku:string}>();
+      const normalizedName = (name:string) => name.trim().normalize("NFC").toLocaleLowerCase("th").replace(/\s+/g,"");
+      const seenMenuIds = new Set<number>();
+      let importedLines = 0;
+      for (const rawBatch of batches) {
+        if (!rawBatch || typeof rawBatch !== "object") throw new Error("รูปแบบสูตรไม่ถูกต้อง");
+        const batch=rawBatch as Record<string,unknown>;
+        const menuId=Number(batch.menuItemId);
+        const menu=existingMenus.find(m=>m.id===menuId&&m.active);
+        if(!menu||seenMenuIds.has(menuId))throw new Error("เมนูไม่ถูกต้องหรือซ้ำ");
+        seenMenuIds.add(menuId);
+        const servings=Number(batch.servings??1);
+        if(!Number.isInteger(servings)||servings<1||servings>200)throw new Error("จำนวนเสิร์ฟต้องอยู่ระหว่าง 1–200");
+        const lines=batch.lines;
+        if(!Array.isArray(lines)||!lines.length||lines.length>100)throw new Error("สูตรต้องมีวัตถุดิบ 1–100 รายการ");
+        const [prior] = await db.select({id:menuRecipes.id}).from(menuRecipes).where(eq(menuRecipes.menuItemId,menuId)).limit(1);
+        if(prior&&!Boolean(batch.allowReplace))throw new Error("สูตร "+menu.name+" มีข้อมูลเดิม ต้องยืนยันเขียนทับก่อน");
+        const seenItems=new Set<string>();
+        const recipeRows: Array<{id:string;menuItemId:number;inventoryItemId:string;quantity:number}> = [];
+        for(const value of lines) {
+          if(!value||typeof value!=="object")throw new Error("ข้อมูลวัตถุดิบไม่ถูกต้อง");
+          const line=value as Record<string,unknown>;
+          let stockId=String(line.inventoryItemId??"");
+          const rawUnit=String(line.stockUnit??"");
+          const unitValues=["kg","liter","unit","pack"];
+          let found = existingStock.find(item=>item.id===stockId&&item.active);
+          if (!found) {
+            if(stockId)throw new Error("วัตถุดิบที่อ้างอิงไม่มีในสต๊อก");
+            const name=requiredText(line.name,"ชื่อวัตถุดิบ",100);
+            const unit=rawUnit as "kg"|"liter"|"unit"|"pack";
+            if(!unitValues.includes(unit))throw new Error("หน่วยสต๊อกไม่ถูกต้อง");
+            if(/(?:หรือ|\bor\b|\/)/i.test(name))throw new Error("ชื่อวัตถุดิบมีทางเลือกหลายชนิด กรุณาเลือกให้ชัดเจน: "+name);
+            const sameName=existingStock.filter(x=>x.active&&normalizedName(x.name)===normalizedName(name));
+            if(sameName.length>1||sameName.length===1&&sameName[0].unit!==unit)
+              throw new Error("ชื่อวัตถุดิบซ้ำหรือหน่วยไม่ตรง ต้องจับคู่เอง: "+name);
+            if(sameName.length===1) {
+              found=sameName[0];stockId=found.id;
+            } else {
+              const key=normalizedName(name);
+              const priorNew=newStock.get(key);
+              if(priorNew&&priorNew.unit!==unit)throw new Error("วัตถุดิบใหม่ซ้ำคนละหน่วย: "+name);
+              const current=priorNew??{id:id("inv"),name,unit,sku:"AUTO-"+crypto.randomUUID().slice(0,12).toUpperCase()};
+              newStock.set(key,current);stockId=current.id;
+            }
+          }
+          if(seenItems.has(stockId))throw new Error("วัตถุดิบซ้ำในสูตร "+menu.name);
+          seenItems.add(stockId);
+          const rawQty=Number(line.quantity);
+          if(!Number.isFinite(rawQty)||rawQty<=0||rawQty>100000)throw new Error("ปริมาณไม่ถูกต้องในสูตร "+menu.name);
+          const perServing=toMilliUnits(rawQty/servings,"ปริมาณต่อจาน");
+          if(perServing<1)throw new Error("ปริมาณต่อจานต่ำกว่า 0.001 หน่วย");
+          if(Math.abs(rawQty/servings*1000-perServing)>1e-6&&!Boolean(batch.acceptRounding))
+            throw new Error("โปรดยืนยันการปัดเศษปริมาณต่อจานก่อนบันทึก");
+          recipeRows.push({id:id("recipe"),menuItemId:menuId,inventoryItemId:stockId,quantity:perServing});
+          importedLines++;
+        }
+        batchQueries.push(db.delete(menuRecipes).where(eq(menuRecipes.menuItemId,menuId)));
+        batchQueries.push(db.insert(menuRecipes).values(recipeRows));
+        if (batch.servings!==undefined) {
+          const value=JSON.stringify({yieldServings:servings,prepMinutes:0,steps:"",notes:"นำเข้าจากไฟล์สูตรโดยระบบ Smart Auto Import",targetFoodCostPercent:35});
+          batchQueries.push(db.insert(appSettings).values({key:"recipe_meta:"+menuId,value,updatedAt:now,updatedBy:profile.id}).onConflictDoUpdate({target:appSettings.key,set:{value,updatedAt:now,updatedBy:profile.id}}));
+        }
+      }
+      if(importedLines>250)throw new Error("จำนวนวัตถุดิบรวมเกิน 250 รายการต่อครั้ง");
+      if(newStock.size>100)throw new Error("จำนวนวัตถุดิบใหม่เกิน 100 รายการ");
+      if(newStock.size&&!Boolean(body.allowCreateInventory))throw new Error("ต้องยืนยันการสร้างรายการวัตถุดิบใหม่ที่มีสต๊อกเป็นศูนย์");
+      const inventoryWrites=[...newStock.values()].map(item=>db.insert(inventoryItems).values({
+        ...item,currentStock:0,minimumStock:0,active:true,createdAt:now,updatedAt:now
+      }));
+      // D1 batch executes the complete sequence atomically, so an invalid recipe will not leave phantom inventory.
+      await db.batch([...inventoryWrites,...batchQueries] as Parameters<typeof db.batch>[0]);
+      await log(profile.id,"AUTO_IMPORT_RECIPES","นำเข้าสูตรอัตโนมัติ "+batches.length+" สูตร "+importedLines+" วัตถุดิบ สร้างวัตถุดิบใหม่ "+newStock.size+" รายการ (สต๊อก 0)");
+      return NextResponse.json({ok:true,importedRecipes:batches.length,createdInventory:newStock.size});
+    }
+
     if (action === "setRecipe") {
       if (!isManagement) throw new Error("เฉพาะผู้จัดการและอาจารย์เท่านั้น");
       const menuItemId = Number(body.menuItemId);
