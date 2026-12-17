@@ -1401,6 +1401,7 @@ export async function POST(request: Request) {
       const inventoryWrites=[...newStock.values()].map(item=>db.insert(inventoryItems).values({
         ...item,currentStock:0,minimumStock:0,active:true,createdAt:now,updatedAt:now
       }));
+      if (Boolean(body.dryRun)) return NextResponse.json({ok:true,dryRun:true,importedRecipes:batches.length,createdInventory:newStock.size,createdMenus:createdMenus.size});
       // D1 batch executes the complete sequence atomically, so an invalid recipe will not leave phantom inventory.
       await db.batch([...inventoryWrites,...batchQueries] as Parameters<typeof db.batch>[0]);
       await log(profile.id,"AUTO_IMPORT_RECIPES","นำเข้าสูตรอัตโนมัติ "+batches.length+" สูตร "+importedLines+" วัตถุดิบ สร้างวัตถุดิบใหม่ "+newStock.size+" รายการ (สต๊อก 0)");
