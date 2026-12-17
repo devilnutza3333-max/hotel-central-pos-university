@@ -177,12 +177,12 @@ export default function RecipeFileImport({ menus, inventory, recipes, working, o
   const needsRounding = preview.some(p => p.rounding);
 
   type AutoLine = { inventoryItemId?: string; name?: string; stockUnit: InventoryItem["unit"]; quantity: number };
-  type AutoBatch = {menuItemId:number;servings:number;lines:AutoLine[];allowReplace:boolean;acceptRounding:boolean};
+  type AutoBatch = {menuItemId:number;servings:number;lines:AutoLine[];allowReplace:boolean;acceptRounding:boolean;steps?:string;notes?:string;prepMinutes?:number};
   function buildAutoPlan(): {batches:AutoBatch[];newIngredients:string[];warnings:string[];existing:number;rounding:boolean} {
     if(sourceRows.length<2)return {batches:[],newIngredients:[],warnings:[],existing:0,rounding:false};
     const headers=sourceRows[0].map(clean);
     const index=(key:keyof typeof headerNames)=>headers.findIndex(h=>headerNames[key].includes(h));
-    const mi=index("menu"),ii=index("ingredient"),qi=index("quantity"),ui=index("unit"),si=index("servings");
+    const mi=index("menu"),ii=index("ingredient"),qi=index("quantity"),ui=index("unit"),si=index("servings"),stepsIndex=headers.indexOf("steps"),notesIndex=headers.indexOf("notes"),prepIndex=headers.indexOf("prep_minutes");
     const byMenu=new Map<number,AutoBatch>();
     const newNames=new Set<string>(),warnings:string[]=[];
     let rounding=false;
@@ -196,7 +196,10 @@ export default function RecipeFileImport({ menus, inventory, recipes, working, o
       const servings=si<0?1:Number(row[si]);
       if(!Number.isInteger(servings)||servings<1||servings>200){warnings.push("แถว "+(rowNumber+1)+": จำนวนเสิร์ฟไม่ถูกต้อง");continue;}
       let batch=byMenu.get(menu.id);
-      if(!batch){batch={menuItemId:menu.id,servings,lines:[],allowReplace:replaceExisting,acceptRounding:roundingAccepted};byMenu.set(menu.id,batch);}
+      if(!batch){batch={menuItemId:menu.id,servings,lines:[],allowReplace:replaceExisting,acceptRounding:roundingAccepted,
+        ...(stepsIndex>=0?{steps:row[stepsIndex]??""}:{}),
+        ...(notesIndex>=0?{notes:row[notesIndex]??""}:{}),
+        ...(prepIndex>=0?{prepMinutes:Number(row[prepIndex]??0)}:{})};byMenu.set(menu.id,batch);}
       if(batch.servings!==servings){warnings.push("แถว "+(rowNumber+1)+": จำนวนเสิร์ฟในเมนูไม่ตรงกัน");continue;}
       const chosen=inventory.find(x=>x.active&&x.id===ingredientOverrides[clean(ingredient)]) ??
         safeUniqueMatch(inventory.filter(x=>x.active),ingredient,x=>[x.name,x.sku]);
