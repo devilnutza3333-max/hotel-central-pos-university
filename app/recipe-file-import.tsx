@@ -342,6 +342,8 @@ export default function RecipeFileImport({ menus, inventory, recipes, working, o
 
     {globalErrors.map((e, i) => <p key={i} role="alert" style={{ color: "#a33131", fontSize: 12 }}>{e}</p>)}
     {docxCard && <p role="status" style={{color:"#176457",fontSize:13,margin:"8px 0"}}>อ่านการ์ดสูตร Word สำเร็จ • ระบบจับคู่เมนูและวัตถุดิบให้อัตโนมัติเท่าที่ตรวจสอบได้ • เก็บปริมาณสูตรทั้งชุด จำนวนเสิร์ฟ และวิธีทำไว้</p>}
+    {sourceRows.length>1&&<details style={{marginTop:12,border:"1px solid #dbe6e3",padding:12,borderRadius:10}}>
+      <summary style={{cursor:"pointer",color:"#316b60",fontWeight:700}}>ตัวเลือกขั้นสูง: จับคู่วัตถุดิบด้วยตนเอง (ไม่จำเป็นสำหรับการนำเข้าอัตโนมัติ)</summary>
     {unmatchedMenus.length>0 && <div style={{padding:12,background:"#fff8e9",borderRadius:10,marginTop:10}}>
       <b>จับคู่ชื่อเมนูจากไฟล์กับเมนูที่มีในร้าน</b>
       {unmatchedMenus.map(name=><label key={name} style={{display:"block",fontSize:13,marginTop:10}}>
@@ -377,6 +379,7 @@ export default function RecipeFileImport({ menus, inventory, recipes, working, o
         {saving ? "กำลังนำเข้า…" : "ยืนยันนำเข้าสูตร"}
       </button>
     </div>}
+    </details>}
     {result && <p role="status" style={{ marginTop: 10, fontSize: 12 }}>{result}</p>}
   </section>;
 }
