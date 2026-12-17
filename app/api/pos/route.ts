@@ -1309,7 +1309,7 @@ export async function POST(request: Request) {
       let nextMenuId=Math.max(0,...existingMenus.map(m=>m.id))+1;
       const createdMenus=new Map<string,{id:number;name:string;active:boolean}>();
       const existingStock = await db.select({id:inventoryItems.id,name:inventoryItems.name,sku:inventoryItems.sku,unit:inventoryItems.unit,active:inventoryItems.active}).from(inventoryItems);
-      const batchQueries = [] as unknown as Parameters<typeof db.batch>[0];
+      const batchQueries: Array<Parameters<typeof db.batch>[0][number]> = [];
       const newStock = new Map<string,{id:string;name:string;unit:"kg"|"liter"|"unit"|"pack";sku:string}>();
       const normalizedName = (name:string) => name.trim().normalize("NFC").toLocaleLowerCase("th").replace(/\s+/g,"");
       const seenMenuIds = new Set<number>();
@@ -1403,7 +1403,7 @@ export async function POST(request: Request) {
       }));
       if (Boolean(body.dryRun)) return NextResponse.json({ok:true,dryRun:true,importedRecipes:batches.length,createdInventory:newStock.size,createdMenus:createdMenus.size});
       // D1 batch executes the complete sequence atomically, so an invalid recipe will not leave phantom inventory.
-      await db.batch([...inventoryWrites,...batchQueries] as Parameters<typeof db.batch>[0]);
+      await db.batch([...inventoryWrites,...batchQueries] as unknown as Parameters<typeof db.batch>[0]);
       await log(profile.id,"AUTO_IMPORT_RECIPES","นำเข้าสูตรอัตโนมัติ "+batches.length+" สูตร "+importedLines+" วัตถุดิบ สร้างวัตถุดิบใหม่ "+newStock.size+" รายการ (สต๊อก 0)");
       return NextResponse.json({ok:true,importedRecipes:batches.length,createdInventory:newStock.size,createdMenus:createdMenus.size});
     }
