@@ -1367,7 +1367,12 @@ export async function POST(request: Request) {
         batchQueries.push(db.delete(menuRecipes).where(eq(menuRecipes.menuItemId,menuId)));
         batchQueries.push(db.insert(menuRecipes).values(recipeRows));
         if (batch.servings!==undefined) {
-          const value=JSON.stringify({yieldServings:servings,prepMinutes:0,steps:"",notes:"นำเข้าจากไฟล์สูตรโดยระบบ Smart Auto Import",targetFoodCostPercent:35});
+          const steps=String(batch.steps??"").trim();
+          const notes=String(batch.notes??"").trim();
+          const prepMinutes=Number(batch.prepMinutes??0);
+          if(steps.length>6000||notes.length>1200||!Number.isInteger(prepMinutes)||prepMinutes<0||prepMinutes>1440)
+            throw new Error("วิธีทำ หมายเหตุ หรือเวลาเตรียมไม่ถูกต้อง");
+          const value=JSON.stringify({yieldServings:servings,prepMinutes,steps,notes,targetFoodCostPercent:35});
           batchQueries.push(db.insert(appSettings).values({key:"recipe_meta:"+menuId,value,updatedAt:now,updatedBy:profile.id}).onConflictDoUpdate({target:appSettings.key,set:{value,updatedAt:now,updatedBy:profile.id}}));
         }
       }
