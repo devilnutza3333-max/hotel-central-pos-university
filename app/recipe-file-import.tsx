@@ -197,7 +197,7 @@ export default function RecipeFileImport({ menus, inventory, recipes, working, o
       if(!menu&&menus.some(m=>sameWithoutFormatting(m.name)===sameWithoutFormatting(menuName))){
         warnings.push("พบเมนูชื่อเดียวกันที่ปิดใช้งาน กรุณาตรวจสอบ: "+menuName);continue;
       }
-      if(!menu&&/(?:หรือ|\\bor\\b|\\/)/i.test(menuName)){warnings.push("ชื่อเมนูมีทางเลือก กรุณาระบุให้ชัด: "+menuName);continue;}
+      if(!menu&&(menuName.includes("หรือ")||menuName.toLowerCase().includes(" or ")||menuName.includes("/"))){warnings.push("ชื่อเมนูมีทางเลือก กรุณาระบุให้ชัด: "+menuName);continue;}
       if(!menu)newMenus.add(menuName);
       const servings=si<0?1:Number(row[si]);
       if(!Number.isInteger(servings)||servings<1||servings>200){warnings.push("แถว "+(rowNumber+1)+": จำนวนเสิร์ฟไม่ถูกต้อง");continue;}
