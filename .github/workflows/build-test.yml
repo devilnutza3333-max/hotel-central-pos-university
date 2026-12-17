@@ -23,5 +23,7 @@ jobs:
         run: pnpm run build
       - name: Regression test Word recipe ingredient alternatives
         run: node --test scripts/recipe-alternatives.test.mjs
+      - name: Test recipe grams and cooking spoon conversions
+        run: node --test scripts/recipe-measures.test.mjs
       - name: Typecheck POS source
         run: pnpm exec tsc --noEmit --pretty false

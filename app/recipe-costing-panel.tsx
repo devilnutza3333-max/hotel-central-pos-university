@@ -3,6 +3,7 @@
 import { type FormEvent, useMemo, useState } from "react";
 import { AlertTriangle, BookOpen, Calculator, CheckCircle2, ChevronRight, CircleDollarSign, ClipboardList, PackagePlus, Plus, Save, Search, UtensilsCrossed } from "lucide-react";
 import type { InventoryItem, ManagedMenuItem, MenuRecipe } from "./management-panels";
+import {defaultRecipeUnit,recipeUnits,labelRecipeUnit,toStockQuantity,fromStockQuantity,formatRecipeMeasure} from "./recipe-measures.mjs";
 
 export type RecipeBatchMeta = {
   yieldServings: number;
@@ -45,6 +46,7 @@ export default function RecipeCostingPanel({
   const [showIncomplete, setShowIncomplete] = useState(false);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState<Record<string, string>>({});
+  const [unitChoice, setUnitChoice] = useState<Record<string,string>>({});
   const [yieldServings, setYieldServings] = useState("1");
   const [prepMinutes, setPrepMinutes] = useState("0");
   const [targetPercent, setTargetPercent] = useState("35");
@@ -85,7 +87,7 @@ export default function RecipeCostingPanel({
   const suggestedPrice = priced && target >= 5 && target <= 80 ? Math.ceil(total / (target / 100) / 100) * 100 : 0;
 
   function changeMenu(id: number) {
-    setMenuId(id); setEditing(false); setDraft({}); setMessage(""); setError("");
+    setMenuId(id); setEditing(false); setDraft({}); setUnitChoice({}); setMessage(""); setError("");
   }
   function beginEdit() {
     if (!selected) return;
@@ -93,6 +95,7 @@ export default function RecipeCostingPanel({
     const values: Record<string, string> = {};
     for (const line of selectedLines) values[line.inventoryItemId] = String(Number((line.quantity / 1000 * saved.yieldServings).toFixed(3)));
     setDraft(values);
+    setUnitChoice({});
     setYieldServings(String(saved.yieldServings));
     setPrepMinutes(String(saved.prepMinutes));
     setTargetPercent(String(saved.targetFoodCostPercent));
@@ -185,7 +188,14 @@ export default function RecipeCostingPanel({
               const cost = costFor(line.inventoryItemId);
               return <div key={line.id} className="rv-line">
                 <span><b>{item?.name ?? line.inventoryItemId}</b><small>{item ? units[item.unit] : "หน่วย"} · {cost ? baht(cost) : "ยังไม่กำหนดราคา"} / หน่วย</small></span>
-                <b>{amount(line.quantity)} {item ? units[item.unit] : ""} / จาน</b><strong>{cost ? baht(Math.round(cost * line.quantity / 1000)) : "—"}</strong>
+                <span style={{display:"flex",alignItems:"center",gap:8,justifyContent:"flex-end",flexWrap:"wrap"}}>
+                  <b>{item ? formatRecipeMeasure(line.quantity,item.unit,(unitChoice[item.id]??defaultRecipeUnit(item.unit)) as ReturnType<typeof defaultRecipeUnit>) : amount(line.quantity)+" หน่วย"} / จาน</b>
+                  {item&&recipeUnits(item.unit).length>1&&<select aria-label={"หน่วยแสดงผล "+item.name} value={unitChoice[item.id]??defaultRecipeUnit(item.unit)}
+                    onChange={e=>setUnitChoice(old=>({...old,[item.id]:e.target.value}))}
+                    style={{border:"1px solid #b8d5ca",padding:"5px 7px",borderRadius:7,background:"#fff",fontSize:12}}>
+                    {recipeUnits(item.unit).map(unit=><option key={unit} value={unit}>{labelRecipeUnit(unit as ReturnType<typeof defaultRecipeUnit>)}</option>)}
+                  </select>}
+                </span><strong>{cost ? baht(Math.round(cost * line.quantity / 1000)) : "—"}</strong>
               </div>;
             })}</div>
             <div className="rv-steps"><h4>ขั้นตอนการผลิต</h4><p>{metadata.steps || "ยังไม่ได้บันทึกวิธีทำ"}</p><h4>หมายเหตุ / การจัดเสิร์ฟ</h4><p>{metadata.notes || "—"}</p></div>
@@ -206,11 +216,25 @@ export default function RecipeCostingPanel({
             const lineCost = Number.isFinite(used) && used > 0 && price > 0 ? Math.round(price * used) : 0;
             return <label key={item.id} className="rv-ingredient">
               <span><b>{item.name}</b><small>{item.sku} · {latestUnitCosts?.[item.id] ? "ราคาซื้อล่าสุด" : referenceUnitCosts?.[item.id] ? "ราคาอ้างอิง" : "ยังไม่มีราคา"} {price ? baht(price) : ""}/{units[item.unit]}</small></span>
-              <span className="rv-quantity"><input aria-label={"ปริมาณ " + item.name} type="number" min="0" max="100000" step="0.001" value={raw} placeholder="0.000" onChange={(e) => setDraft((old) => ({ ...old, [item.id]: e.target.value }))}/><em>{units[item.unit]}</em></span>
+              <span className="rv-quantity"><input aria-label={"ปริมาณ " + item.name} type="number" min="0" max="100000" step="0.001"
+                value={raw===""?"":Number(fromStockQuantity(Number(raw),item.unit,(unitChoice[item.id]??defaultRecipeUnit(item.unit)) as ReturnType<typeof defaultRecipeUnit>).toFixed(3))}
+                placeholder="0"
+                onChange={e=>{
+                  const entry=e.target.value;
+                  if(entry===""){setDraft(old=>({...old,[item.id]:""}));return;}
+                  try {const stockQty=toStockQuantity(entry,item.unit,(unitChoice[item.id]??defaultRecipeUnit(item.unit)) as ReturnType<typeof defaultRecipeUnit>);
+                    setDraft(old=>({...old,[item.id]:String(stockQty)}));}
+                  catch {setError("หน่วยที่เลือกไม่สัมพันธ์กับหน่วยสต๊อก");}
+                }}/>
+                <select aria-label={"หน่วยตวง "+item.name} value={unitChoice[item.id]??defaultRecipeUnit(item.unit)}
+                  onChange={e=>setUnitChoice(old=>({...old,[item.id]:e.target.value}))}
+                  style={{padding:"5px",minWidth:83,borderRadius:7,border:"1px solid #abcac1",background:"#fff"}}>
+                  {recipeUnits(item.unit).map(unit=><option key={unit} value={unit}>{labelRecipeUnit(unit as ReturnType<typeof defaultRecipeUnit>)}</option>)}
+                </select></span>
               <strong>{lineCost ? baht(lineCost) : "—"}</strong>
             </label>;
           })}</div> : <p className="rv-warning"><AlertTriangle size={17}/> ยังไม่มีรายการวัตถุดิบในร้าน กรุณาเพิ่มวัตถุดิบในหัวข้อ 3 ด้านล่างก่อน</p>}
-          <p className="rv-help">ตัวอย่าง: หมู 0.250 กก. = 250 กรัม สำหรับสูตร 1 ชุด ไม่ต้องใส่วัตถุดิบที่ไม่ได้ใช้</p>
+          <p className="rv-help">กรอกปริมาณเป็นกรัม มิลลิลิตร หรือเลือกช้อนชา/ช้อนโต๊ะสำหรับวัตถุดิบที่เก็บสต๊อกเป็นลิตร (ช้อนชา 5 มล. / ช้อนโต๊ะ 15 มล.) • ห้ามแปลงผงหรือของแข็งจากช้อนเป็นกรัมโดยไม่รู้ความหนาแน่น</p>
         </section>
 
         <section className="rv-section"><h3>3. เพิ่มวัตถุดิบที่ยังไม่มีในระบบ</h3>

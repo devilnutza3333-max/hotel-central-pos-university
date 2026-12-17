@@ -4,6 +4,7 @@ import { useRef, useState } from "react";
 import type { InventoryItem, ManagedMenuItem, MenuRecipe } from "./management-panels";
 type RecipeCostingAction = (body: Record<string,unknown>) => Promise<boolean>;
 import { readXlsxRows, readDocxRows } from "./recipe-office-reader";
+import { importedRecipeUnit } from "./recipe-measures.mjs";
 import { splitIngredientAlternatives, resolveIngredientAlternative } from "./recipe-alternatives.mjs";
 
 type ItemLine = { inventoryItemId: string; quantity: number };
@@ -41,9 +42,11 @@ function normalizedQuantity(raw: string, rawUnit: string, stockUnit: InventoryIt
   const qty = Number(raw.trim());
   if (!Number.isFinite(qty) || qty <= 0) throw new Error("ปริมาณต้องมากกว่า 0");
   const unit = clean(rawUnit).replace(/\./g, "");
+  const spoon=importedRecipeUnit(rawUnit);
+  if (spoon && stockUnit !== "liter") throw new Error("ช้อนตวงเป็นหน่วยปริมาตร ต้องมีสต๊อกเป็นลิตรหรือข้อมูลความหนาแน่นก่อนแปลงเป็นกรัม");
   const conversions: Record<InventoryItem["unit"], Record<string, number>> = {
     kg: { kg: 1, กก: 1, กิโลกรัม: 1, g: .001, gram: .001, กรัม: .001 },
-    liter: { liter: 1, l: 1, ลิตร: 1, ml: .001, มล: .001, มิลลิลิตร: .001 },
+    liter: { liter: 1, l: 1, ลิตร: 1, ml: .001, มล: .001, มิลลิลิตร: .001, ช้อนชา: .005, ชช: .005, tsp: .005, teaspoon: .005, teaspoons: .005, ช้อนโต๊ะ: .015, ชต: .015, tbsp: .015, tablespoon: .015, tablespoons: .015 },
     unit: { unit: 1, piece: 1, pcs: 1, ชิ้น: 1, ฟอง: 1 },
     pack: { pack: 1, แพ็ก: 1, แพ็ค: 1, ห่อ: 1 },
   };
@@ -78,6 +81,7 @@ function safeUniqueMatch<T>(items: T[], name: string, fields: (item: T)=>string[
 }
 function inferredStockUnit(raw: string): InventoryItem["unit"] | null {
   const unit=clean(raw).replace(/\./g,"");
+  if(importedRecipeUnit(raw))return "liter";
   if(/^(กรัม|กิโลกรัม|กก|g|gram|kg)(?:\s|$|\()/i.test(unit))return "kg";
   if(/^(มิลลิลิตร|มล|ลิตร|ml|liter|l)(?:\s|$|\()/i.test(unit))return "liter";
   if(/^(ชิ้น|ฟอง|pcs|piece|unit)(?:\s|$|\()/i.test(unit))return "unit";
@@ -280,7 +284,7 @@ export default function RecipeFileImport({ menus, inventory, recipes, working, o
     setPreview([]); setSaving(false);
   }
   function downloadTemplate() {
-    const sample = "menu,ingredient,quantity,unit\nข้าวผัดหมู,ข้าวสาร,0.1,kg\nข้าวผัดหมู,น้ำมันพืช,20,ml\n";
+    const sample = "menu,ingredient,quantity,unit\nข้าวผัดหมู,ข้าวสาร,100,กรัม\nข้าวผัดหมู,น้ำมันพืช,1,ช้อนโต๊ะ\nต้มยำกุ้ง,น้ำปลา,2,ช้อนชา\n";
     const url = URL.createObjectURL(new Blob(["\uFEFF", sample], { type: "text/csv;charset=utf-8" }));
     const link = document.createElement("a"); link.href = url; link.download = "recipe-import-template.csv"; link.click();
     URL.revokeObjectURL(url);
@@ -305,7 +309,7 @@ export default function RecipeFileImport({ menus, inventory, recipes, working, o
     {sourceRows.length>1&&<div style={{margin:"14px 0",padding:14,border:"1px solid #8dc4b3",borderRadius:12,background:"#effbf6"}}>
       <h4 style={{fontSize:16,fontWeight:800,marginBottom:7}}>Smart Auto Recipe V3.0 — จัดการอัตโนมัติ</h4>
       <p style={{fontSize:13}}>วิเคราะห์ไฟล์และเทียบชื่อเมนู/วัตถุดิบกับสต๊อกเดิมโดยอัตโนมัติ • {autoPlan.batches.length} สูตร • {autoPlan.newIngredients.length} วัตถุดิบใหม่ • {autoPlan.newMenus.length} เมนูใหม่</p>
-      <p style={{fontSize:12,color:"#4b635c"}}>ยังไม่ใช่ AI OCR: รองรับ Word แบบตาราง, Excel, CSV เท่านั้น ระบบไม่สร้างราคาซื้อและไม่เพิ่มยอดคงเหลือ</p>
+      <p style={{fontSize:12,color:"#4b635c"}}>ยังไม่ใช่ AI OCR: รองรับ Word แบบตาราง, Excel, CSV • 1 ช้อนชา = 5 มล. และ 1 ช้อนโต๊ะ = 15 มล. เฉพาะวัตถุดิบที่มีหน่วยสต๊อกเป็นลิตร • ไม่เดาราคาและไม่เพิ่มยอดคงเหลือ</p>
       {ambiguousIngredients.map(({name,options})=><label key={name} style={{display:"block",background:"#fff9e6",border:"1px solid #e4c576",borderRadius:9,padding:12,margin:"12px 0",fontSize:13}}>
         <strong>เลือกวัตถุดิบ 1 รายการ: {name}</strong>
         <select aria-label={"เลือกระหว่างวัตถุดิบ "+name} value={alternativeSelections[clean(name)]??""}
