@@ -308,13 +308,13 @@ export default function RecipeFileImport({ menus, inventory, recipes, working, o
       <button type="button" onClick={()=>void applyAutomatic()} disabled={autoRunning||working||autoPlan.warnings.length>0||autoPlan.batches.length===0||
         autoPlan.newIngredients.length>0&&!createMissingAccepted||autoPlan.newMenus.length>0&&!createMenusAccepted||autoPlan.existing>0&&!replaceExisting||autoPlan.rounding&&!roundingAccepted}
         style={{marginTop:12,width:"100%",minHeight:50,padding:12,borderRadius:10,border:0,background:"#087b69",color:"white",fontSize:15,fontWeight:800,cursor:"pointer",
-        opacity:autoRunning||working||autoPlan.warnings.length>0||autoPlan.batches.length===0||autoPlan.newIngredients.length>0&&!createMissingAccepted||autoPlan.existing>0&&!replaceExisting||autoPlan.rounding&&!roundingAccepted?.5:1}}>
+        opacity:autoRunning||working||autoPlan.warnings.length>0||autoPlan.batches.length===0||(autoPlan.newIngredients.length>0&&!createMissingAccepted)||(autoPlan.newMenus.length>0&&!createMenusAccepted)||(autoPlan.existing>0&&!replaceExisting)||(autoPlan.rounding&&!roundingAccepted)?0.5:1}}>
         {autoRunning?"กำลังจัดการสูตร…":"ยืนยันครั้งเดียว — สร้างวัตถุดิบที่ขาดและบันทึกสูตรทั้งหมด"}
       </button>
     </div>}
 
     {globalErrors.map((e, i) => <p key={i} role="alert" style={{ color: "#a33131", fontSize: 12 }}>{e}</p>)}
-    {docxCard && <p role="status" style={{color:"#176457",fontSize:13,margin:"8px 0"}}>อ่านการ์ดสูตร Word สำเร็จ • เก็บปริมาณสูตรทั้งชุดและจำนวนเสิร์ฟไว้ เพื่อให้ระบบคำนวณปริมาณต่อ 1 ที่ตอนบันทึก • กรุณาจับคู่ชื่อเมนูและวัตถุดิบก่อนบันทึก</p>}
+    {docxCard && <p role="status" style={{color:"#176457",fontSize:13,margin:"8px 0"}}>อ่านการ์ดสูตร Word สำเร็จ • ระบบจับคู่เมนูและวัตถุดิบให้อัตโนมัติเท่าที่ตรวจสอบได้ • เก็บปริมาณสูตรทั้งชุด จำนวนเสิร์ฟ และวิธีทำไว้</p>}
     {unmatchedMenus.length>0 && <div style={{padding:12,background:"#fff8e9",borderRadius:10,marginTop:10}}>
       <b>จับคู่ชื่อเมนูจากไฟล์กับเมนูที่มีในร้าน</b>
       {unmatchedMenus.map(name=><label key={name} style={{display:"block",fontSize:13,marginTop:10}}>
