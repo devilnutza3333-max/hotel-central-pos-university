@@ -1,3 +1,4 @@
+import { extractRecipeServings } from "./recipe-card-metadata.mjs";
 /**
  * Browser-only Office import. No external uploads or API keys.
  * Supports unencrypted ZIP-based XLSX/DOCX documents with standard deflate entries.
@@ -181,9 +182,9 @@ export async function readDocxRows(file: File): Promise<string[][]> {
       return values;
     };
     const intro=paragraphs(true), remaining=paragraphs(false);
-    const servingCandidates=intro.join(" ").match(/(?:^|[\s|•])(\d{1,3})\s*(?:ที่|เสิร์ฟ|servings?)(?:\s|$|[|•])/i);
-    if(servingCandidates) {
-      const servings=Number(servingCandidates[1]);
+    const foundServings=extractRecipeServings(intro);
+    if(foundServings!==null) {
+      const servings=foundServings;
       if(!Number.isInteger(servings)||servings<1||servings>200)throw new Error("จำนวนเสิร์ฟที่ระบุบน Word ไม่ถูกต้อง");
       const methodStart=remaining.findIndex(x=>/^(?:2[.]|วิธีทำ|method)/i.test(x));
       const qualityStart=remaining.findIndex((x,i)=>i>methodStart&&/^(?:3[.]|จุดควบคุมคุณภาพ|quality control)/i.test(x));
