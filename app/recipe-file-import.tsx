@@ -104,6 +104,7 @@ export default function RecipeFileImport({ menus, inventory, recipes, working, o
   const [docxCard, setDocxCard] = useState(false);
   const [roundingAccepted, setRoundingAccepted] = useState(false);
   const [createMissingAccepted,setCreateMissingAccepted]=useState(false);
+  const [createMenusAccepted,setCreateMenusAccepted]=useState(false);
   const [autoRunning,setAutoRunning]=useState(false);
 
   function processRows(rows: string[][], menuMaps: Record<string,string>, ingredientMaps: Record<string,string>) {
@@ -158,7 +159,7 @@ export default function RecipeFileImport({ menus, inventory, recipes, working, o
   async function readFile(file?: File) {
     setPreview([]);setSourceRows([]);setGlobalErrors([]);setReplaceExisting(false);setResult("");
     setMenuOverrides({});setIngredientOverrides({});setUnmatchedMenus([]);setUnmatchedIngredients([]);
-    setDocxCard(false);setRoundingAccepted(false);setSelectedFileName(file?.name ?? "");
+    setDocxCard(false);setRoundingAccepted(false);setCreateMissingAccepted(false);setCreateMenusAccepted(false);setSelectedFileName(file?.name ?? "");
     if(!file)return;
     if(!/\.(csv|tsv|txt|xlsx|docx)$/i.test(file.name)||file.size>5*1024*1024) {
       setGlobalErrors(["รองรับ CSV, TSV, TXT, XLSX และ DOCX ขนาดไม่เกิน 5 MB"]);return;
@@ -177,29 +178,35 @@ export default function RecipeFileImport({ menus, inventory, recipes, working, o
   const needsRounding = preview.some(p => p.rounding);
 
   type AutoLine = { inventoryItemId?: string; name?: string; stockUnit: InventoryItem["unit"]; quantity: number };
-  type AutoBatch = {menuItemId:number;servings:number;lines:AutoLine[];allowReplace:boolean;acceptRounding:boolean;steps?:string;notes?:string;prepMinutes?:number};
-  function buildAutoPlan(): {batches:AutoBatch[];newIngredients:string[];warnings:string[];existing:number;rounding:boolean} {
-    if(sourceRows.length<2)return {batches:[],newIngredients:[],warnings:[],existing:0,rounding:false};
+  type AutoBatch = {menuItemId?:number;menuName?:string;servings:number;lines:AutoLine[];allowReplace:boolean;acceptRounding:boolean;steps?:string;notes?:string;prepMinutes?:number};
+  function buildAutoPlan(): {batches:AutoBatch[];newIngredients:string[];newMenus:string[];warnings:string[];existing:number;rounding:boolean} {
+    if(sourceRows.length<2)return {batches:[],newIngredients:[],newMenus:[],warnings:[],existing:0,rounding:false};
     const headers=sourceRows[0].map(clean);
     const index=(key:keyof typeof headerNames)=>headers.findIndex(h=>headerNames[key].includes(h));
     const mi=index("menu"),ii=index("ingredient"),qi=index("quantity"),ui=index("unit"),si=index("servings"),stepsIndex=headers.indexOf("steps"),notesIndex=headers.indexOf("notes"),prepIndex=headers.indexOf("prep_minutes");
-    const byMenu=new Map<number,AutoBatch>();
+    const byMenu=new Map<string,AutoBatch>();
+    const newMenus=new Set<string>();
     const newNames=new Set<string>(),warnings:string[]=[];
     let rounding=false;
-    if(mi<0||ii<0||qi<0) return {batches:[],newIngredients:[],warnings:["ไฟล์ไม่มีหัวคอลัมน์ที่จำเป็น"],existing:0,rounding:false};
+    if(mi<0||ii<0||qi<0) return {batches:[],newIngredients:[],newMenus:[],warnings:["ไฟล์ไม่มีหัวคอลัมน์ที่จำเป็น"],existing:0,rounding:false};
     for(let rowNumber=1;rowNumber<sourceRows.length;rowNumber++){
       const row=sourceRows[rowNumber],menuName=(row[mi]??"").trim(),ingredient=(row[ii]??"").trim();
       if(!menuName||!ingredient){warnings.push("แถว "+(rowNumber+1)+": ชื่อเมนูหรือวัตถุดิบว่าง");continue;}
       const menu=menus.find(m=>m.active&&String(m.id)===menuOverrides[clean(menuName)]) ??
         safeUniqueMatch(menus.filter(m=>m.active),menuName,m=>[m.name],true);
-      if(!menu){warnings.push("ไม่พบเมนูใน POS: "+menuName+" (ต้องสร้างเมนูหรือตรวจชื่อก่อน)");continue;}
+      if(!menu&&menus.some(m=>sameWithoutFormatting(m.name)===sameWithoutFormatting(menuName))){
+        warnings.push("พบเมนูชื่อเดียวกันที่ปิดใช้งาน กรุณาตรวจสอบ: "+menuName);continue;
+      }
+      if(!menu&&/(?:หรือ|\\bor\\b|\\/)/i.test(menuName)){warnings.push("ชื่อเมนูมีทางเลือก กรุณาระบุให้ชัด: "+menuName);continue;}
+      if(!menu)newMenus.add(menuName);
       const servings=si<0?1:Number(row[si]);
       if(!Number.isInteger(servings)||servings<1||servings>200){warnings.push("แถว "+(rowNumber+1)+": จำนวนเสิร์ฟไม่ถูกต้อง");continue;}
-      let batch=byMenu.get(menu.id);
-      if(!batch){batch={menuItemId:menu.id,servings,lines:[],allowReplace:replaceExisting,acceptRounding:roundingAccepted,
+      const menuKey=menu?"id:"+menu.id:"new:"+sameWithoutFormatting(menuName);
+      let batch=byMenu.get(menuKey);
+      if(!batch){batch={...(menu?{menuItemId:menu.id}:{menuName}),servings,lines:[],allowReplace:replaceExisting,acceptRounding:roundingAccepted,
         ...(stepsIndex>=0?{steps:row[stepsIndex]??""}:{}),
         ...(notesIndex>=0?{notes:row[notesIndex]??""}:{}),
-        ...(prepIndex>=0?{prepMinutes:Number(row[prepIndex]??0)}:{})};byMenu.set(menu.id,batch);}
+        ...(prepIndex>=0?{prepMinutes:Number(row[prepIndex]??0)}:{})};byMenu.set(menuKey,batch);}
       if(batch.servings!==servings){warnings.push("แถว "+(rowNumber+1)+": จำนวนเสิร์ฟในเมนูไม่ตรงกัน");continue;}
       const chosen=inventory.find(x=>x.active&&x.id===ingredientOverrides[clean(ingredient)]) ??
         safeUniqueMatch(inventory.filter(x=>x.active),ingredient,x=>[x.name,x.sku]);
@@ -220,17 +227,17 @@ export default function RecipeFileImport({ menus, inventory, recipes, working, o
     const batches=[...byMenu.values()];
     if(batches.length>15||batches.reduce((n,b)=>n+b.lines.length,0)>250)warnings.push("สูตรเกินขีดจำกัด 15 สูตร / 250 วัตถุดิบต่อครั้ง");
     if(batches.some(b=>!b.lines.length))warnings.push("พบสูตรที่ไม่มีวัตถุดิบ");
-    return {batches,newIngredients:[...newNames],warnings,existing:batches.filter(b=>recipes.some(r=>r.menuItemId===b.menuItemId)).length,rounding};
+    return {batches,newIngredients:[...newNames],newMenus:[...newMenus],warnings,existing:batches.filter(b=>b.menuItemId!==undefined&&recipes.some(r=>r.menuItemId===b.menuItemId)).length,rounding};
   }
   const autoPlan=buildAutoPlan();
   async function applyAutomatic() {
     if(autoRunning||saving||working||autoPlan.warnings.length||!autoPlan.batches.length||
-      (autoPlan.newIngredients.length>0&&!createMissingAccepted)||
+      (autoPlan.newIngredients.length>0&&!createMissingAccepted)||(autoPlan.newMenus.length>0&&!createMenusAccepted)||
       (autoPlan.existing>0&&!replaceExisting)||(autoPlan.rounding&&!roundingAccepted))return;
     setAutoRunning(true);setResult("");
     try {
       const batches=autoPlan.batches.map(b=>({...b,allowReplace:replaceExisting,acceptRounding:roundingAccepted}));
-      const ok=await onAction({action:"autoImportRecipes",batches,allowCreateInventory:createMissingAccepted});
+      const ok=await onAction({action:"autoImportRecipes",batches,allowCreateInventory:createMissingAccepted,allowCreateMenus:createMenusAccepted});
       if(ok){setResult("บันทึกสูตรอัตโนมัติแล้ว • ตรวจต้นทุนที่ยังไม่มีราคาและสต๊อกก่อนเปิดขาย");
         setPreview([]);setSourceRows([]);setUnmatchedMenus([]);setUnmatchedIngredients([]);}
       else setResult("บันทึกไม่สำเร็จ ตรวจข้อความแจ้งจากระบบและข้อมูลสูตร");
@@ -280,12 +287,17 @@ export default function RecipeFileImport({ menus, inventory, recipes, working, o
 
     {sourceRows.length>1&&<div style={{margin:"14px 0",padding:14,border:"1px solid #8dc4b3",borderRadius:12,background:"#effbf6"}}>
       <h4 style={{fontSize:16,fontWeight:800,marginBottom:7}}>Smart Auto Recipe V3.0 — จัดการอัตโนมัติ</h4>
-      <p style={{fontSize:13}}>วิเคราะห์ไฟล์และเทียบชื่อเมนู/วัตถุดิบกับสต๊อกเดิมโดยอัตโนมัติ • {autoPlan.batches.length} สูตร • {autoPlan.newIngredients.length} วัตถุดิบที่ยังไม่มีในสต๊อก</p>
+      <p style={{fontSize:13}}>วิเคราะห์ไฟล์และเทียบชื่อเมนู/วัตถุดิบกับสต๊อกเดิมโดยอัตโนมัติ • {autoPlan.batches.length} สูตร • {autoPlan.newIngredients.length} วัตถุดิบใหม่ • {autoPlan.newMenus.length} เมนูใหม่</p>
       <p style={{fontSize:12,color:"#4b635c"}}>ยังไม่ใช่ AI OCR: รองรับ Word แบบตาราง, Excel, CSV เท่านั้น ระบบไม่สร้างราคาซื้อและไม่เพิ่มยอดคงเหลือ</p>
       {autoPlan.warnings.length>0?<div role="alert" style={{color:"#8b291d",fontSize:12}}>
         <b>ต้องแก้ข้อมูลที่ไม่ชัดเจนก่อนบันทึกอัตโนมัติ</b>
         {autoPlan.warnings.slice(0,20).map((w,i)=><p key={i}>{w}</p>)}
       </div>:<p style={{fontSize:12,color:"#176457"}}>ตรวจโครงสร้างสูตรเบื้องต้นผ่าน พร้อมนำเข้าโดยยืนยันครั้งเดียว</p>}
+      {autoPlan.newMenus.length>0&&<label style={{display:"block",fontSize:13,margin:"12px 0"}}>
+        <input type="checkbox" checked={createMenusAccepted} onChange={e=>setCreateMenusAccepted(e.target.checked)}/>
+        ยืนยันสร้างเมนูใหม่ {autoPlan.newMenus.length} รายการในสถานะยังไม่เปิดขายและราคา 0 บาท (รอตรวจสอบ)
+        <small style={{display:"block",marginLeft:20,color:"#687871"}}>{autoPlan.newMenus.slice(0,12).join(" · ")}</small>
+      </label>}
       {autoPlan.newIngredients.length>0&&<label style={{display:"block",fontSize:13,margin:"12px 0"}}>
         <input type="checkbox" checked={createMissingAccepted} onChange={e=>setCreateMissingAccepted(e.target.checked)}/>
         ยืนยันให้ระบบสร้างวัตถุดิบใหม่ {autoPlan.newIngredients.length} รายการ โดยสต๊อกเริ่มต้น 0 และยังไม่มีราคาซื้อ
@@ -294,7 +306,7 @@ export default function RecipeFileImport({ menus, inventory, recipes, working, o
       {autoPlan.existing>0&&<label style={{display:"block",fontSize:13,margin:"10px 0"}}><input type="checkbox" checked={replaceExisting} onChange={e=>setReplaceExisting(e.target.checked)}/> ยืนยันเขียนทับสูตรเดิม {autoPlan.existing} สูตร</label>}
       {autoPlan.rounding&&<label style={{display:"block",fontSize:13,margin:"10px 0"}}><input type="checkbox" checked={roundingAccepted} onChange={e=>setRoundingAccepted(e.target.checked)}/> ยืนยันปัดเศษปริมาณต่อจานตามความละเอียดสต๊อก</label>}
       <button type="button" onClick={()=>void applyAutomatic()} disabled={autoRunning||working||autoPlan.warnings.length>0||autoPlan.batches.length===0||
-        autoPlan.newIngredients.length>0&&!createMissingAccepted||autoPlan.existing>0&&!replaceExisting||autoPlan.rounding&&!roundingAccepted}
+        autoPlan.newIngredients.length>0&&!createMissingAccepted||autoPlan.newMenus.length>0&&!createMenusAccepted||autoPlan.existing>0&&!replaceExisting||autoPlan.rounding&&!roundingAccepted}
         style={{marginTop:12,width:"100%",minHeight:50,padding:12,borderRadius:10,border:0,background:"#087b69",color:"white",fontSize:15,fontWeight:800,cursor:"pointer",
         opacity:autoRunning||working||autoPlan.warnings.length>0||autoPlan.batches.length===0||autoPlan.newIngredients.length>0&&!createMissingAccepted||autoPlan.existing>0&&!replaceExisting||autoPlan.rounding&&!roundingAccepted?.5:1}}>
         {autoRunning?"กำลังจัดการสูตร…":"ยืนยันครั้งเดียว — สร้างวัตถุดิบที่ขาดและบันทึกสูตรทั้งหมด"}
