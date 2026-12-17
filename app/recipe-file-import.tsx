@@ -237,6 +237,8 @@ export default function RecipeFileImport({ menus, inventory, recipes, working, o
     setAutoRunning(true);setResult("");
     try {
       const batches=autoPlan.batches.map(b=>({...b,allowReplace:replaceExisting,acceptRounding:roundingAccepted}));
+      const preflight=await onAction({action:"autoImportRecipes",dryRun:true,batches,allowCreateInventory:createMissingAccepted,allowCreateMenus:createMenusAccepted});
+      if(!preflight){setResult("การตรวจสอบก่อนบันทึกไม่ผ่าน • ตรวจข้อความแจ้งจากระบบ");return;}
       const ok=await onAction({action:"autoImportRecipes",batches,allowCreateInventory:createMissingAccepted,allowCreateMenus:createMenusAccepted});
       if(ok){setResult("บันทึกสูตรอัตโนมัติแล้ว • ตรวจต้นทุนที่ยังไม่มีราคาและสต๊อกก่อนเปิดขาย");
         setPreview([]);setSourceRows([]);setUnmatchedMenus([]);setUnmatchedIngredients([]);}
