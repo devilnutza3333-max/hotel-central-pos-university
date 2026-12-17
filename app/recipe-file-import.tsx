@@ -2,17 +2,18 @@
 
 import { useRef, useState } from "react";
 import type { InventoryItem, ManagedMenuItem, MenuRecipe } from "./management-panels";
-type RecipeCostingAction = (body: {action: "setRecipe"; menuItemId: number; lines: Array<{inventoryItemId: string; quantity: number}>}) => Promise<boolean>;
+type RecipeCostingAction = (body: {action: "setRecipe"; menuItemId: number; lines: Array<{inventoryItemId: string; quantity: number}>; yieldServings?: number}) => Promise<boolean>;
 import { readXlsxRows, readDocxRows } from "./recipe-office-reader";
 
 type ItemLine = { inventoryItemId: string; quantity: number };
-type Preview = { menu: ManagedMenuItem; lines: ItemLine[]; errors: string[]; existing: boolean };
+type Preview = { menu: ManagedMenuItem; lines: ItemLine[]; errors: string[]; existing: boolean; servings?: number; rounding?: boolean };
 const clean = (s: string) => s.trim().normalize("NFC").toLocaleLowerCase("th");
 const headerNames: Record<string, string[]> = {
   menu: ["menu", "recipe", "menu_name", "ชื่อเมนู", "ชื่อสูตร"],
   ingredient: ["ingredient", "item", "sku", "วัตถุดิบ", "ชื่อวัตถุดิบ", "รหัสวัตถุดิบ"],
   quantity: ["quantity", "qty", "amount", "ปริมาณ", "จำนวน"],
   unit: ["unit", "หน่วย"],
+  servings: ["servings", "yield_servings", "เสิร์ฟ", "จำนวนเสิร์ฟ"],
 };
 function parseDelimited(text: string): string[][] {
   const input = text.replace(/^\uFEFF/, "");
@@ -76,14 +77,15 @@ export default function RecipeFileImport({ menus, inventory, recipes, working, o
   const [menuOverrides, setMenuOverrides] = useState<Record<string,string>>({});
   const [ingredientOverrides, setIngredientOverrides] = useState<Record<string,string>>({});
   const [docxCard, setDocxCard] = useState(false);
+  const [roundingAccepted, setRoundingAccepted] = useState(false);
 
   function processRows(rows: string[][], menuMaps: Record<string,string>, ingredientMaps: Record<string,string>) {
     const headers = (rows[0] ?? []).map(clean);
     const index = (field: keyof typeof headerNames) => headers.findIndex(h => headerNames[field].includes(h));
-    const indices = {menu:index("menu"), ingredient:index("ingredient"), quantity:index("quantity"), unit:index("unit")};
+    const indices = {menu:index("menu"), ingredient:index("ingredient"), quantity:index("quantity"), unit:index("unit"), servings:index("servings")};
     if (indices.menu < 0 || indices.ingredient < 0 || indices.quantity < 0) throw new Error("ไม่พบคอลัมน์ menu, ingredient, quantity ที่จำเป็น");
     const pendingMenu = new Set<string>(), pendingStock = new Set<string>();
-    const groups = new Map<string, {menu:ManagedMenuItem;lines:ItemLine[];errors:string[]}>();
+    const groups = new Map<string, {menu:ManagedMenuItem;lines:ItemLine[];errors:string[];servings?:number;rounding?:boolean}>();
     const activeMenus=menus.filter(x=>x.active), activeStock=inventory.filter(x=>x.active);
     for(let i=1;i<rows.length;i++){
       const row=rows[i], menuName=(row[indices.menu]??"").trim(), ingredient=(row[indices.ingredient]??"").trim();
@@ -94,12 +96,20 @@ export default function RecipeFileImport({ menus, inventory, recipes, working, o
       const key=String(menu.id);
       if(!groups.has(key))groups.set(key,{menu,lines:[],errors:[]});
       const group=groups.get(key)!;
+      if(indices.servings >= 0) {
+        const servings=Number(row[indices.servings]);
+        if(!Number.isInteger(servings)||servings<1||servings>200) {group.errors.push("แถว "+(i+1)+": จำนวนเสิร์ฟไม่ถูกต้อง");continue;}
+        if(group.servings!==undefined&&group.servings!==servings) {group.errors.push("แถว "+(i+1)+": จำนวนเสิร์ฟในสูตรไม่ตรงกัน");continue;}
+        group.servings=servings;
+      }
       const chosen=activeStock.find(x=>x.id===ingredientMaps[clean(ingredient)]);
       const item=chosen ?? uniqueMatch(activeStock,ingredient,x=>[x.name,x.sku]);
       if(!item){pendingStock.add(ingredient);continue;}
       if(group.lines.some(x=>x.inventoryItemId===item.id)){group.errors.push("แถว "+(i+1)+": วัตถุดิบซ้ำหลังจับคู่ "+ingredient);continue;}
       try {
-        group.lines.push({inventoryItemId:item.id,quantity:normalizedQuantity(row[indices.quantity]??"",indices.unit<0?"":row[indices.unit]??"",item.unit)});
+        const normalized=normalizedQuantity(row[indices.quantity]??"",indices.unit<0?"":row[indices.unit]??"",item.unit);
+        if(group.servings && Math.abs(normalized/group.servings*1000 - Math.round(normalized/group.servings*1000))>1e-6) group.rounding=true;
+        group.lines.push({inventoryItemId:item.id,quantity:normalized});
       } catch(error){group.errors.push("แถว "+(i+1)+" ("+ingredient+"): "+(error instanceof Error?error.message:"ปริมาณไม่ถูกต้อง"));}
     }
     const output=[...groups.values()].map(g=>({...g,existing:recipes.some(r=>r.menuItemId===g.menu.id)}));
@@ -121,7 +131,7 @@ export default function RecipeFileImport({ menus, inventory, recipes, working, o
   async function readFile(file?: File) {
     setPreview([]);setSourceRows([]);setGlobalErrors([]);setReplaceExisting(false);setResult("");
     setMenuOverrides({});setIngredientOverrides({});setUnmatchedMenus([]);setUnmatchedIngredients([]);
-    setDocxCard(false);setSelectedFileName(file?.name ?? "");
+    setDocxCard(false);setRoundingAccepted(false);setSelectedFileName(file?.name ?? "");
     if(!file)return;
     if(!/\.(csv|tsv|txt|xlsx|docx)$/i.test(file.name)||file.size>5*1024*1024) {
       setGlobalErrors(["รองรับ CSV, TSV, TXT, XLSX และ DOCX ขนาดไม่เกิน 5 MB"]);return;
@@ -137,13 +147,14 @@ export default function RecipeFileImport({ menus, inventory, recipes, working, o
   }
   const invalid = globalErrors.length > 0 || unmatchedMenus.length>0 || unmatchedIngredients.length>0 || preview.length === 0 || preview.some(p => p.errors.length || !p.lines.length);
   const needsReplace = preview.some(p => p.existing);
+  const needsRounding = preview.some(p => p.rounding);
   async function apply() {
-    if (invalid || (needsReplace && !replaceExisting) || saving || working) return;
+    if (invalid || (needsReplace && !replaceExisting) || (needsRounding && !roundingAccepted) || saving || working) return;
     setSaving(true); setResult("");
     let count = 0;
     for (const group of preview) {
       try {
-        const ok = await onAction({ action: "setRecipe", menuItemId: group.menu.id, lines: group.lines });
+        const ok = await onAction({ action: "setRecipe", menuItemId: group.menu.id, lines: group.lines, ...(group.servings ? {yieldServings:group.servings} : {}) });
         if (!ok) { setResult(`บันทึกได้ ${count} สูตร ก่อนหยุดที่ "${group.menu.name}" — ตรวจสอบข้อมูลเดิมก่อนลองอีกครั้ง`); setSaving(false); return; }
         count++;
       } catch (error) {
@@ -177,7 +188,7 @@ export default function RecipeFileImport({ menus, inventory, recipes, working, o
     </p>
     <p style={{ margin: "6px 0 0", color: "#526e67", fontSize: 12 }}>ปุ่มสีเขียวใช้เลือกสูตรที่มีอยู่แล้วในเครื่อง ส่วนปุ่มสีขาวใช้ดาวน์โหลดแบบฟอร์มตัวอย่างเพื่อกรอกสูตรก่อนอัปโหลด</p>
     {globalErrors.map((e, i) => <p key={i} role="alert" style={{ color: "#a33131", fontSize: 12 }}>{e}</p>)}
-    {docxCard && <p role="status" style={{color:"#176457",fontSize:13,margin:"8px 0"}}>อ่านการ์ดสูตร Word สำเร็จ • แปลงปริมาณจากสูตรทั้งชุดเป็นต่อ 1 ที่แล้ว • กรุณาจับคู่ชื่อเมนูและวัตถุดิบก่อนบันทึก</p>}
+    {docxCard && <p role="status" style={{color:"#176457",fontSize:13,margin:"8px 0"}}>อ่านการ์ดสูตร Word สำเร็จ • เก็บปริมาณสูตรทั้งชุดและจำนวนเสิร์ฟไว้ เพื่อให้ระบบคำนวณปริมาณต่อ 1 ที่ตอนบันทึก • กรุณาจับคู่ชื่อเมนูและวัตถุดิบก่อนบันทึก</p>}
     {unmatchedMenus.length>0 && <div style={{padding:12,background:"#fff8e9",borderRadius:10,marginTop:10}}>
       <b>จับคู่ชื่อเมนูจากไฟล์กับเมนูที่มีในร้าน</b>
       {unmatchedMenus.map(name=><label key={name} style={{display:"block",fontSize:13,marginTop:10}}>
@@ -203,12 +214,13 @@ export default function RecipeFileImport({ menus, inventory, recipes, working, o
     {preview.length > 0 && <div style={{ marginTop: 12 }}>
       <strong style={{ fontSize: 12 }}>ตัวอย่างก่อนนำเข้า: {preview.length} สูตร</strong>
       <div style={{ maxHeight: 250, overflowY: "auto" }}>{preview.map(p => <div key={p.menu.id} style={{ borderBottom: "1px solid #d6e6e1", padding: "7px 0", fontSize: 12 }}>
-        <b>{p.menu.name}</b> — {p.lines.length} วัตถุดิบ {p.existing ? "(มีสูตรเดิม: จะถูกแทนที่)" : "(สูตรใหม่)"}
+        <b>{p.menu.name}</b> — {p.lines.length} วัตถุดิบ {p.servings ? `• ${p.servings} เสิร์ฟ/ชุด` : ""} {p.existing ? "(มีสูตรเดิม: จะถูกแทนที่)" : "(สูตรใหม่)"}
         {p.errors.map((e, i) => <p key={i} role="alert" style={{ color: "#a33131" }}>{e}</p>)}
       </div>)}</div>
+      {needsRounding && <label style={{display:"block",fontSize:12,marginTop:10,color:"#8a4b09"}}><input type="checkbox" checked={roundingAccepted} onChange={e=>setRoundingAccepted(e.target.checked)}/> ยืนยันการปัดปริมาณต่อจานตามความละเอียดสต๊อก 0.001 หน่วย (กิโลกรัม=1 กรัม / ลิตร=1 มล.) ของสูตรหลายเสิร์ฟ</label>}
       {needsReplace && <label style={{ display: "block", fontSize: 12, marginTop: 10 }}><input type="checkbox" checked={replaceExisting} onChange={e => setReplaceExisting(e.target.checked)}/> ยืนยันแทนที่สูตรเดิมทั้งหมดสำหรับเมนูที่พบในไฟล์</label>}
-      <button type="button" disabled={invalid || (needsReplace && !replaceExisting) || saving || working} onClick={() => void apply()}
-        style={{ marginTop: 10, padding: "9px 14px", background: "#087b69", color: "white", borderRadius: 8, opacity: invalid || (needsReplace && !replaceExisting) || saving || working ? .45 : 1, fontSize: 12 }}>
+      <button type="button" disabled={invalid || (needsReplace && !replaceExisting) || (needsRounding && !roundingAccepted) || saving || working} onClick={() => void apply()}
+        style={{ marginTop: 10, padding: "9px 14px", background: "#087b69", color: "white", borderRadius: 8, opacity: invalid || (needsReplace && !replaceExisting) || (needsRounding && !roundingAccepted) || saving || working ? .45 : 1, fontSize: 12 }}>
         {saving ? "กำลังนำเข้า…" : "ยืนยันนำเข้าสูตร"}
       </button>
     </div>}
