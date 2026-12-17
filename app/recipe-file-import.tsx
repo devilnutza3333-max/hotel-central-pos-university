@@ -4,6 +4,7 @@ import { useRef, useState } from "react";
 import type { InventoryItem, ManagedMenuItem, MenuRecipe } from "./management-panels";
 type RecipeCostingAction = (body: Record<string,unknown>) => Promise<boolean>;
 import { readXlsxRows, readDocxRows } from "./recipe-office-reader";
+import { splitIngredientAlternatives, resolveIngredientAlternative } from "./recipe-alternatives.mjs";
 
 type ItemLine = { inventoryItemId: string; quantity: number };
 type Preview = { menu: ManagedMenuItem; lines: ItemLine[]; errors: string[]; existing: boolean; servings?: number; rounding?: boolean };
@@ -105,6 +106,7 @@ export default function RecipeFileImport({ menus, inventory, recipes, working, o
   const [roundingAccepted, setRoundingAccepted] = useState(false);
   const [createMissingAccepted,setCreateMissingAccepted]=useState(false);
   const [createMenusAccepted,setCreateMenusAccepted]=useState(false);
+  const [alternativeSelections,setAlternativeSelections]=useState<Record<string,string>>({});
   const [autoRunning,setAutoRunning]=useState(false);
 
   function processRows(rows: string[][], menuMaps: Record<string,string>, ingredientMaps: Record<string,string>) {
@@ -159,7 +161,7 @@ export default function RecipeFileImport({ menus, inventory, recipes, working, o
   async function readFile(file?: File) {
     setPreview([]);setSourceRows([]);setGlobalErrors([]);setReplaceExisting(false);setResult("");
     setMenuOverrides({});setIngredientOverrides({});setUnmatchedMenus([]);setUnmatchedIngredients([]);
-    setDocxCard(false);setRoundingAccepted(false);setCreateMissingAccepted(false);setCreateMenusAccepted(false);setSelectedFileName(file?.name ?? "");
+    setDocxCard(false);setRoundingAccepted(false);setCreateMissingAccepted(false);setCreateMenusAccepted(false);setAlternativeSelections({});setSelectedFileName(file?.name ?? "");
     if(!file)return;
     if(!/\.(csv|tsv|txt|xlsx|docx)$/i.test(file.name)||file.size>5*1024*1024) {
       setGlobalErrors(["รองรับ CSV, TSV, TXT, XLSX และ DOCX ขนาดไม่เกิน 5 MB"]);return;
@@ -190,8 +192,10 @@ export default function RecipeFileImport({ menus, inventory, recipes, working, o
     let rounding=false;
     if(mi<0||ii<0||qi<0) return {batches:[],newIngredients:[],newMenus:[],warnings:["ไฟล์ไม่มีหัวคอลัมน์ที่จำเป็น"],existing:0,rounding:false};
     for(let rowNumber=1;rowNumber<sourceRows.length;rowNumber++){
-      const row=sourceRows[rowNumber],menuName=(row[mi]??"").trim(),ingredient=(row[ii]??"").trim();
-      if(!menuName||!ingredient){warnings.push("แถว "+(rowNumber+1)+": ชื่อเมนูหรือวัตถุดิบว่าง");continue;}
+      const row=sourceRows[rowNumber],menuName=(row[mi]??"").trim(),sourceIngredient=(row[ii]??"").trim();
+      const ingredient=resolveIngredientAlternative(sourceIngredient,alternativeSelections[clean(sourceIngredient)]);
+      if(!menuName||!sourceIngredient){warnings.push("แถว "+(rowNumber+1)+": ชื่อเมนูหรือวัตถุดิบว่าง");continue;}
+      if(!ingredient){warnings.push("แถว "+(rowNumber+1)+": กรุณาเลือกหนึ่งรายการสำหรับ "+sourceIngredient);continue;}
       const menu=menus.find(m=>m.active&&String(m.id)===menuOverrides[clean(menuName)]) ??
         safeUniqueMatch(menus.filter(m=>m.active),menuName,m=>[m.name],true);
       if(!menu&&menus.some(m=>sameWithoutFormatting(m.name)===sameWithoutFormatting(menuName))){
@@ -208,7 +212,7 @@ export default function RecipeFileImport({ menus, inventory, recipes, working, o
         ...(notesIndex>=0?{notes:row[notesIndex]??""}:{}),
         ...(prepIndex>=0?{prepMinutes:Number(row[prepIndex]??0)}:{})};byMenu.set(menuKey,batch);}
       if(batch.servings!==servings){warnings.push("แถว "+(rowNumber+1)+": จำนวนเสิร์ฟในเมนูไม่ตรงกัน");continue;}
-      const chosen=inventory.find(x=>x.active&&x.id===ingredientOverrides[clean(ingredient)]) ??
+      const chosen=inventory.find(x=>x.active&&x.id===ingredientOverrides[clean(sourceIngredient)]) ??
         safeUniqueMatch(inventory.filter(x=>x.active),ingredient,x=>[x.name,x.sku]);
       const unitString=ui<0?"":row[ui]??"";
       const stockUnit=chosen?.unit??inferredStockUnit(unitString);
@@ -229,6 +233,17 @@ export default function RecipeFileImport({ menus, inventory, recipes, working, o
     if(batches.some(b=>!b.lines.length))warnings.push("พบสูตรที่ไม่มีวัตถุดิบ");
     return {batches,newIngredients:[...newNames],newMenus:[...newMenus],warnings,existing:batches.filter(b=>b.menuItemId!==undefined&&recipes.some(r=>r.menuItemId===b.menuItemId)).length,rounding};
   }
+  const ambiguousIngredients=(() => {
+    if(sourceRows.length<2)return [] as {name:string;options:string[]}[];
+    const column=sourceRows[0].map(clean).findIndex(x=>headerNames.ingredient.includes(x));
+    if(column<0)return [] as {name:string;options:string[]}[];
+    const distinct=new Map<string,{name:string;options:string[]}>();
+    for(const row of sourceRows.slice(1)) {
+      const name=(row[column]??"").trim(),options=splitIngredientAlternatives(name);
+      if(options.length&&!distinct.has(clean(name))) distinct.set(clean(name),{name,options});
+    }
+    return [...distinct.values()];
+  })();
   const autoPlan=buildAutoPlan();
   async function applyAutomatic() {
     if(autoRunning||saving||working||autoPlan.warnings.length||!autoPlan.batches.length||
@@ -291,6 +306,16 @@ export default function RecipeFileImport({ menus, inventory, recipes, working, o
       <h4 style={{fontSize:16,fontWeight:800,marginBottom:7}}>Smart Auto Recipe V3.0 — จัดการอัตโนมัติ</h4>
       <p style={{fontSize:13}}>วิเคราะห์ไฟล์และเทียบชื่อเมนู/วัตถุดิบกับสต๊อกเดิมโดยอัตโนมัติ • {autoPlan.batches.length} สูตร • {autoPlan.newIngredients.length} วัตถุดิบใหม่ • {autoPlan.newMenus.length} เมนูใหม่</p>
       <p style={{fontSize:12,color:"#4b635c"}}>ยังไม่ใช่ AI OCR: รองรับ Word แบบตาราง, Excel, CSV เท่านั้น ระบบไม่สร้างราคาซื้อและไม่เพิ่มยอดคงเหลือ</p>
+      {ambiguousIngredients.map(({name,options})=><label key={name} style={{display:"block",background:"#fff9e6",border:"1px solid #e4c576",borderRadius:9,padding:12,margin:"12px 0",fontSize:13}}>
+        <strong>เลือกวัตถุดิบ 1 รายการ: {name}</strong>
+        <select aria-label={"เลือกระหว่างวัตถุดิบ "+name} value={alternativeSelections[clean(name)]??""}
+          onChange={event=>{setAlternativeSelections(previous=>({...previous,[clean(name)]:event.target.value}));setCreateMissingAccepted(false);}}
+          style={{display:"block",width:"100%",fontSize:15,padding:12,border:"1px solid #abc3b9",borderRadius:8,background:"white",marginTop:8}}>
+          <option value="">— เลือกวัตถุดิบที่จะใช้จริง —</option>
+          {options.map(option=><option value={option} key={option}>{option}</option>)}
+        </select>
+        <small style={{display:"block",marginTop:6}}>ระบบจะใช้ตัวเลือกนี้กับสูตรทั้งหมดที่อ้างถึงข้อความเดียวกัน โดยไม่เลือกแทนโดยอัตโนมัติ</small>
+      </label>)}
       {autoPlan.warnings.length>0?<div role="alert" style={{color:"#8b291d",fontSize:12}}>
         <b>ต้องแก้ข้อมูลที่ไม่ชัดเจนก่อนบันทึกอัตโนมัติ</b>
         {autoPlan.warnings.slice(0,20).map((w,i)=><p key={i}>{w}</p>)}
@@ -317,6 +342,8 @@ export default function RecipeFileImport({ menus, inventory, recipes, working, o
 
     {globalErrors.map((e, i) => <p key={i} role="alert" style={{ color: "#a33131", fontSize: 12 }}>{e}</p>)}
     {docxCard && <p role="status" style={{color:"#176457",fontSize:13,margin:"8px 0"}}>อ่านการ์ดสูตร Word สำเร็จ • ระบบจับคู่เมนูและวัตถุดิบให้อัตโนมัติเท่าที่ตรวจสอบได้ • เก็บปริมาณสูตรทั้งชุด จำนวนเสิร์ฟ และวิธีทำไว้</p>}
+    {sourceRows.length>1&&<details style={{marginTop:12,border:"1px solid #dbe6e3",padding:12,borderRadius:10}}>
+      <summary style={{cursor:"pointer",color:"#316b60",fontWeight:700}}>ตัวเลือกขั้นสูง: จับคู่วัตถุดิบด้วยตนเอง (ไม่จำเป็นสำหรับการนำเข้าอัตโนมัติ)</summary>
     {unmatchedMenus.length>0 && <div style={{padding:12,background:"#fff8e9",borderRadius:10,marginTop:10}}>
       <b>จับคู่ชื่อเมนูจากไฟล์กับเมนูที่มีในร้าน</b>
       {unmatchedMenus.map(name=><label key={name} style={{display:"block",fontSize:13,marginTop:10}}>
@@ -352,6 +379,7 @@ export default function RecipeFileImport({ menus, inventory, recipes, working, o
         {saving ? "กำลังนำเข้า…" : "ยืนยันนำเข้าสูตร"}
       </button>
     </div>}
+    </details>}
     {result && <p role="status" style={{ marginTop: 10, fontSize: 12 }}>{result}</p>}
   </section>;
 }

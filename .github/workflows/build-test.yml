@@ -21,5 +21,7 @@ jobs:
         run: pnpm install --frozen-lockfile
       - name: Test build only
         run: pnpm run build
+      - name: Regression test Word recipe ingredient alternatives
+        run: node --test scripts/recipe-alternatives.test.mjs
       - name: Typecheck POS source
         run: pnpm exec tsc --noEmit --pretty false
