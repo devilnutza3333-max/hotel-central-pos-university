@@ -760,8 +760,8 @@ export async function POST(request: Request) {
       const serviceDate = String(body.serviceDate ?? "");
       if (serviceDate !== bangkokServiceDate(now)) throw new Error("อนุมัติได้เฉพาะรายการของวันนี้");
       const requiredKeys = runType === "opening"
-        ? ["staff", "kitchen", "bar", "stock", "cash", "printer"]
-        : ["sales", "pending", "stock", "backup", "cash", "printer"];
+        ? ["staff", "kitchen", "bar", "stock", "printer"]
+        : ["sales", "pending", "stock", "backup", "printer"];
       const rawChecks = Array.isArray(body.checks) ? body.checks : [];
       const checks = requiredKeys.map((key) => {
         const source = rawChecks.find((entry) => entry && typeof entry === "object" && String((entry as Record<string, unknown>).key ?? "") === key) as Record<string, unknown> | undefined;
@@ -779,15 +779,13 @@ export async function POST(request: Request) {
       if (runType === "closing") {
         const [opening] = await db.select().from(openingClosingRuns).where(and(eq(openingClosingRuns.serviceDate, serviceDate), eq(openingClosingRuns.runType, "opening"))).limit(1);
         if (!opening) throw new Error("ต้องอนุมัติเปิดร้านก่อนจึงจะปิดร้านได้");
-        const [activeOrderRows, pendingItemRows, unresolvedRows, openShiftRows, failedPrintRows] = await Promise.all([
+        const [activeOrderRows, pendingItemRows, unresolvedRows, failedPrintRows] = await Promise.all([
           db.select({ id: orders.id }).from(orders).where(inArray(orders.status, activeOrderStatuses)),
           db.select({ id: orderItems.id }).from(orderItems).where(inArray(orderItems.status, ["sent", "preparing", "ready"])),
           db.select({ id: serviceRequests.id }).from(serviceRequests).where(ne(serviceRequests.status, "resolved")),
-          db.select({ id: cashShifts.id }).from(cashShifts).where(eq(cashShifts.status, "open")),
           db.select({ id: printQueueJobs.id }).from(printQueueJobs).where(eq(printQueueJobs.status, "failed")),
         ]);
         if (activeOrderRows.length || pendingItemRows.length || unresolvedRows.length) throw new Error("ยังมีออเดอร์ งานผลิต หรือคำขอบริการค้างอยู่");
-        if (openShiftRows.length) throw new Error("กรุณาปิดกะเงินสดก่อนอนุมัติปิดร้าน");
         if (failedPrintRows.length) throw new Error("ยังมีคิวเครื่องพิมพ์ที่ล้มเหลว กรุณาแก้ไขก่อนปิดร้าน");
       }
       const note = String(body.note ?? "").trim().slice(0, 500);
