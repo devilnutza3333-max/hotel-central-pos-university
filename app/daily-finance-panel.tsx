@@ -3,12 +3,13 @@
 import { useMemo, useState } from "react";
 import { Download, ReceiptText, RotateCcw, Settings2, WalletCards } from "lucide-react";
 import { RefundApprovalModal, type OrderPayment, type ShiftReportOrder } from "./pos-v1-controls";
+import DataProtectionPanel from "./data-protection-panel";
 import { bangkokDay } from "./sales-date.mjs";
 
 type Settings = { vatRate: number; serviceChargeRate: number; promptPayId: string; promptPayName: string };
 type Props = {
   payments: OrderPayment[]; orders: ShiftReportOrder[]; settings: Settings;
-  working: boolean; management: boolean;
+  working: boolean; management: boolean; canRestore: boolean;
   onAction: (body: Record<string,unknown>)=>Promise<boolean>;
   onOpenReceipt: (orderId:string)=>void;
 };
@@ -16,7 +17,7 @@ const cash = (cents:number) => new Intl.NumberFormat("th-TH",{style:"currency",c
 const stamp=(iso:string)=>new Intl.DateTimeFormat("th-TH",{dateStyle:"short",timeStyle:"short",timeZone:"Asia/Bangkok"}).format(new Date(iso));
 const methodName:Record<string,string>={cash:"เงินสด",qr:"พร้อมเพย์",card:"บัตร",transfer:"โอนเงิน"};
 const quote=(value:string|number)=>'"'+String(value).replaceAll('"','""')+'"';
-export default function DailyFinancePanel({payments,orders,settings,working,management,onAction,onOpenReceipt}:Props){
+export default function DailyFinancePanel({payments,orders,settings,working,management,canRestore,onAction,onOpenReceipt}:Props){
   const [day,setDay]=useState(()=>bangkokDay(new Date()));
   const [refundOrderId,setRefundOrderId]=useState<string|null>(null);
   const [vat,setVat]=useState(String(settings.vatRate));
@@ -112,6 +113,7 @@ export default function DailyFinancePanel({payments,orders,settings,working,mana
         {!events.length&&<p style={{padding:16}}>ยังไม่มีรายการรับชำระในวันที่เลือก</p>}
       </div>
     </article>
+    {canRestore&&<DataProtectionPanel canRestore={canRestore}/>}
     {refundOrder&&<RefundApprovalModal order={refundOrder} payment={refundPayment} working={working} onClose={()=>setRefundOrderId(null)} onConfirm={values=>onAction({action:"refundPayment",orderId:refundOrder.id,...values})}/>}
   </div>;
 }
