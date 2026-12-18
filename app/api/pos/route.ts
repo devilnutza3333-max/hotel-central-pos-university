@@ -760,8 +760,8 @@ export async function POST(request: Request) {
       const serviceDate = String(body.serviceDate ?? "");
       if (serviceDate !== bangkokServiceDate(now)) throw new Error("อนุมัติได้เฉพาะรายการของวันนี้");
       const requiredKeys = runType === "opening"
-        ? ["staff", "kitchen", "bar", "stock", "cash", "printer"]
-        : ["sales", "pending", "stock", "backup", "cash", "printer"];
+        ? ["staff", "kitchen", "bar", "stock", "printer"]
+        : ["sales", "pending", "stock", "backup", "printer"];
       const rawChecks = Array.isArray(body.checks) ? body.checks : [];
       const checks = requiredKeys.map((key) => {
         const source = rawChecks.find((entry) => entry && typeof entry === "object" && String((entry as Record<string, unknown>).key ?? "") === key) as Record<string, unknown> | undefined;
@@ -779,15 +779,13 @@ export async function POST(request: Request) {
       if (runType === "closing") {
         const [opening] = await db.select().from(openingClosingRuns).where(and(eq(openingClosingRuns.serviceDate, serviceDate), eq(openingClosingRuns.runType, "opening"))).limit(1);
         if (!opening) throw new Error("ต้องอนุมัติเปิดร้านก่อนจึงจะปิดร้านได้");
-        const [activeOrderRows, pendingItemRows, unresolvedRows, openShiftRows, failedPrintRows] = await Promise.all([
+        const [activeOrderRows, pendingItemRows, unresolvedRows, failedPrintRows] = await Promise.all([
           db.select({ id: orders.id }).from(orders).where(inArray(orders.status, activeOrderStatuses)),
           db.select({ id: orderItems.id }).from(orderItems).where(inArray(orderItems.status, ["sent", "preparing", "ready"])),
           db.select({ id: serviceRequests.id }).from(serviceRequests).where(ne(serviceRequests.status, "resolved")),
-          db.select({ id: cashShifts.id }).from(cashShifts).where(eq(cashShifts.status, "open")),
           db.select({ id: printQueueJobs.id }).from(printQueueJobs).where(eq(printQueueJobs.status, "failed")),
         ]);
         if (activeOrderRows.length || pendingItemRows.length || unresolvedRows.length) throw new Error("ยังมีออเดอร์ งานผลิต หรือคำขอบริการค้างอยู่");
-        if (openShiftRows.length) throw new Error("กรุณาปิดกะเงินสดก่อนอนุมัติปิดร้าน");
         if (failedPrintRows.length) throw new Error("ยังมีคิวเครื่องพิมพ์ที่ล้มเหลว กรุณาแก้ไขก่อนปิดร้าน");
       }
       const note = String(body.note ?? "").trim().slice(0, 500);
@@ -1851,8 +1849,8 @@ export async function POST(request: Request) {
         if (paymentReference.length < 4) throw new Error("กรุณากรอกเลขอ้างอิงจากรายการพร้อมเพย์อย่างน้อย 4 ตัว");
       }
       const usesCash = payments.some((row) => row.method === "cash");
-      const [shift] = await db.select().from(cashShifts).where(eq(cashShifts.status, "open")).limit(1);
-      if (!shift) throw new Error("กรุณาเปิดกะก่อนรับชำระเงินทุกช่องทาง");
+      // New payments do not belong to any cash shift, even if an old one is still open.
+      // Historic cash-shift rows are retained unchanged for audit and reconciliations.
       const cashAmount = payments.filter((row) => row.method === "cash").reduce((sum, row) => sum + row.amount, 0);
       const amountTendered = usesCash ? Math.round(Number(body.amountTendered ?? cashAmount / 100) * 100) : order.total;
       if (!Number.isFinite(amountTendered) || amountTendered < cashAmount) throw new Error("เงินสดที่รับมาต้องไม่น้อยกว่ายอดเงินสด");
@@ -1880,7 +1878,7 @@ export async function POST(request: Request) {
       await db.insert(orderPayments).values(payments.map((payment) => ({
         id: id("pay"),
         orderId,
-        shiftId: shift.id,
+        shiftId: null,
         method: payment.method,
         amount: payment.amount,
         status: "confirmed" as const,
@@ -1896,7 +1894,7 @@ export async function POST(request: Request) {
         changeAmount,
         receiptNumber: receipt,
         paidBy: profile.id,
-        shiftId: shift.id,
+        shiftId: null,
         updatedAt: now,
         closedAt: now,
       }).where(eq(orders.id, orderId));
@@ -1917,7 +1915,7 @@ export async function POST(request: Request) {
       const payments = await db.select().from(orderPayments).where(eq(orderPayments.orderId, orderId));
       if (!payments.length || payments.some((payment) => payment.status !== "confirmed")) throw new Error("รายการนี้ถูกคืนเงินหรือยกเลิกไปแล้ว");
       const [shift] = order.shiftId ? await db.select().from(cashShifts).where(eq(cashShifts.id, order.shiftId)).limit(1) : [];
-      if (!shift || shift.status !== "open") throw new Error("คืนเงินได้เฉพาะบิลในกะที่ยังเปิดอยู่ เพื่อป้องกันรายงานปิดกะคลาดเคลื่อน");
+      if (order.shiftId && (!shift || shift.status !== "open")) throw new Error("บิลจากกะเดิมที่ปิดไปแล้วต้องตรวจสอบบัญชีเดิมก่อนคืนเงิน");
       await db.update(orderPayments).set({ status: "refunded", reversedBy: approver.id, reversedAt: now, reversalReason: reason }).where(eq(orderPayments.orderId, orderId));
       await db.update(orders).set({ status: "refunded", updatedAt: now }).where(eq(orders.id, orderId));
       await log(profile.id, "REFUND_PAYMENT", `คืนเงิน ${order.orderNumber} ${(order.total / 100).toFixed(2)} บาท • ทำรายการโดย ${profile.name} • อนุมัติโดย ${approver.name} • เหตุผล: ${reason} • ไม่คืนสต๊อกอัตโนมัติ`);

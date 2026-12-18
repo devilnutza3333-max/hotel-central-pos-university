@@ -57,6 +57,7 @@ import HostDesk, { type GuestVisit } from "./host-desk";
 import ReadinessPanel, { type ReadinessRun } from "./readiness-panel";
 import RecipeCostingPanel from "./recipe-costing-panel";
 import RecipeFileImport from "./recipe-file-import";
+import DailyFinancePanel from "./daily-finance-panel";
 import StockCountPanel, { type StockCountLine, type StockCountSession } from "./stock-count-panel";
 import OpeningClosingPanel, { type OpeningClosingIndicators, type OpeningClosingRun } from "./opening-closing-panel";
 import PrinterReadinessPanel, { type PrinterTestRecord, type PrinterTestStation } from "./printer-readiness-panel";
@@ -65,7 +66,6 @@ import { ServiceRequestDesk, TableQrManagement, type ServiceRequest } from "./ta
 import {
   CheckoutModal,
   ReceiptModal,
-  ShiftPanel,
   TableOperationsModal,
   type CashMovement,
   type CashShift,
@@ -524,11 +524,11 @@ export default function PosApp({ signedInUser }: { signedInUser: { id: string; n
 
   const nav: Array<{ id: View; label: string; icon: typeof LayoutDashboard; badge?: number }> = [
     ...(management ? [{ id: "dashboard" as View, label: "ภาพรวม", icon: LayoutDashboard }] : []),
-    { id: "duty" as View, label: "หน้าที่ประจำกะ", icon: CalendarClock },
+    { id: "duty" as View, label: "มอบหมายงาน (ทางเลือก)", icon: CalendarClock },
     ...(canHost ? [{ id: "host" as View, label: "พนักงานต้อนรับ", icon: Hotel }] : []),
     ...(canOperateTables ? [{ id: "tables" as View, label: "โต๊ะ / รับออเดอร์", icon: Table2, badge: tableBadge }] : []),
     ...(canHandleService ? [{ id: "service" as View, label: "เรียกบริการ", icon: BellRing, badge: serviceBadge }] : []),
-    ...(canPay ? [{ id: "finance" as View, label: "กะ / การเงิน", icon: WalletCards }] : []),
+    ...(canPay ? [{ id: "finance" as View, label: "การเงิน / ยอดขาย", icon: WalletCards }] : []),
     ...(!management && canKitchen ? [{ id: "kitchen" as View, label: "จอครัว", icon: ChefHat, badge: kitchenBadge }] : []),
     ...(!management && canBar ? [{ id: "bar" as View, label: "จอบาร์ / เครื่องดื่ม", icon: Coffee, badge: barBadge }] : []),
     ...(!management && canDelivery ? [{ id: "delivery" as View, label: "งานส่งอาหาร", icon: Truck, badge: deliveryBadge }] : []),
@@ -549,7 +549,7 @@ export default function PosApp({ signedInUser }: { signedInUser: { id: string; n
 
       <section className="workspace">
         <header className="topbar">
-          <div><p className="eyebrow">ห้องอาหารโรงแรมมหาวิทยาลัย</p><h1>{view === "dashboard" ? "ศูนย์ควบคุม" : view === "duty" ? "หน้าที่ประจำกะ" : view === "host" ? "จอพนักงานต้อนรับ" : view === "operations" ? "ควบคุมเปิด–ปิดร้าน" : view === "readiness" ? "ตรวจความพร้อมก่อนเปิดร้าน" : view === "service" ? "คำขอบริการจากโต๊ะ" : view === "finance" ? "กะและการเงิน" : view === "audit" ? "ประวัติการทำรายการ" : view === "table_qr" ? "QR สั่งอาหารประจำโต๊ะ" : view === "kitchen" ? "จอครัวกลาง" : view === "bar" ? "จอบาร์เครื่องดื่ม" : view === "delivery" ? "เดลิเวอรีในมหาวิทยาลัย" : view === "menu" ? "จัดการเมนู" : view === "costing" ? "สูตรอาหารและต้นทุน" : view === "inventory" ? "สต๊อกสินค้า" : view === "stock_count" ? "ตรวจนับสต๊อกประจำวัน" : view === "team" ? "จัดการผู้ใช้งาน" : selectedTable ? `โต๊ะ ${selectedTable}` : "แผนผังโต๊ะ"}</h1></div>
+          <div><p className="eyebrow">ห้องอาหารโรงแรมมหาวิทยาลัย</p><h1>{view === "dashboard" ? "ศูนย์ควบคุม" : view === "duty" ? "มอบหมายงาน" : view === "host" ? "จอพนักงานต้อนรับ" : view === "operations" ? "ควบคุมเปิด–ปิดร้าน" : view === "readiness" ? "ตรวจความพร้อมก่อนเปิดร้าน" : view === "service" ? "คำขอบริการจากโต๊ะ" : view === "finance" ? "กะและการเงิน" : view === "audit" ? "ประวัติการทำรายการ" : view === "table_qr" ? "QR สั่งอาหารประจำโต๊ะ" : view === "kitchen" ? "จอครัวกลาง" : view === "bar" ? "จอบาร์เครื่องดื่ม" : view === "delivery" ? "เดลิเวอรีในมหาวิทยาลัย" : view === "menu" ? "จัดการเมนู" : view === "costing" ? "สูตรอาหารและต้นทุน" : view === "inventory" ? "สต๊อกสินค้า" : view === "stock_count" ? "ตรวจนับสต๊อกประจำวัน" : view === "team" ? "จัดการผู้ใช้งาน" : selectedTable ? `โต๊ะ ${selectedTable}` : "แผนผังโต๊ะ"}</h1></div>
           <div className="top-actions">{view === "costing" && management && <button type="button" onClick={() => setShowRecipeImport((open) => !open)} style={{background:"#087b69",color:"#fff",borderRadius:10,padding:"10px 13px",fontSize:12,fontWeight:800,whiteSpace:"nowrap",border:"none"}}>{showRecipeImport ? "ปิดนำเข้าสูตร" : "นำเข้าสูตร Excel / Word / CSV"}</button>}<button className="icon-button attention-button" title="รายการที่ต้องดำเนินการ" onClick={() => { setView(serviceBadge ? "service" : kitchenBadge && management ? "kitchen" : barBadge && management ? "bar" : deliveryBadge ? "delivery" : "tables"); setSelectedTable(null); }}><BellRing size={18}/>{totalAttentionBadge > 0 && <b className="top-count-badge">{badgeText(totalAttentionBadge)}</b>}</button><button className={`icon-button sound-toggle ${sound.enabled && sound.ready ? "active" : ""}`} title={sound.enabled && sound.ready ? "ปิดเสียงแจ้งเตือน" : "เปิดเสียงแจ้งเตือน"} onClick={() => void sound.handleButton()}>{sound.enabled && sound.ready ? <Volume2 size={18}/> : <VolumeX size={18}/>}</button><button className="icon-button refresh-button" title="รีเฟรช" onClick={() => void load()}><RefreshCw size={18}/></button><div className={`online ${online ? "" : "offline"}`}><i/> {online ? "เชื่อมต่อระบบกลาง" : "ออฟไลน์ • กำลังลองใหม่"}</div><a className="pos-change-password-top" href="/account/password"><KeyRound size={16}/> <span>เปลี่ยนรหัสผ่าน</span></a><a className="profile pos-profile-link" href="/account/profile" title="โปรไฟล์ของฉัน">{memberAvatar ? <img className="pos-header-avatar" src={memberAvatar} alt="รูปโปรไฟล์"/> : <CircleUserRound/>}<span><b>{data.profile.name}</b><small>{displayRole(data.profile)}</small></span></a><form className="pos-logout-top" action="/api/auth/logout" method="post"><button type="submit" className="icon-button pos-logout-button" title="ออกจากระบบ" aria-label="ออกจากระบบ"><LogOut size={19}/></button></form></div>
         </header>
 
@@ -577,12 +577,12 @@ export default function PosApp({ signedInUser }: { signedInUser: { id: string; n
         {view === "costing" && management && <div className="content"><RecipeCostingPanel menus={data.menuAdmin} inventory={data.inventory} recipes={data.recipes} latestUnitCosts={latestUnitCostRecord} referenceUnitCosts={data.referenceUnitCosts} recipeMetadata={data.recipeMetadata} working={working} onAction={(body) => act(body).then(Boolean)} /></div>}
         {view === "inventory" && management && <InventoryManagement items={data.inventory} movements={data.movements} receipts={data.receipts} working={working} onAction={(body) => act(body).then(Boolean)} />}
         {view === "stock_count" && management && <StockCountPanel serviceDate={serviceDate} profileName={data.profile.name} canApprove={management} inventory={data.inventory} sessions={data.stockCountSessions} lines={data.stockCountLines} working={working} onAction={(body) => act(body).then(Boolean)} />}
-        {view === "finance" && canPay && <ShiftPanel shifts={data.shifts} movements={data.cashMovements} payments={data.payments} orders={data.orders} settings={data.billingSettings} working={working} management={management} canRestore={data.profile.role === "instructor" || isSystemController} onAction={(body) => act(body).then(Boolean)} onOpenReceipt={(orderId) => { const order = data.orders.find((row) => row.id === orderId); if (order) setReceipt({ order, items: data.items.filter((item) => item.orderId === orderId), payments: data.payments.filter((payment) => payment.orderId === orderId) }); }} />}
+        {view === "finance" && canPay && <DailyFinancePanel payments={data.payments} orders={data.orders} settings={data.billingSettings} working={working} management={management} canRestore={data.profile.role === "instructor" || isSystemController} onAction={(body) => act(body).then(Boolean)} onOpenReceipt={(orderId) => { const order = data.orders.find((row) => row.id === orderId); if (order) setReceipt({ order, items: data.items.filter((item) => item.orderId === orderId), payments: data.payments.filter((payment) => payment.orderId === orderId) }); }} />}
         {view === "audit" && management && <AuditPanel logs={data.logs} />}
         {view === "team" && canViewUsers && <Team users={data.users} current={data.profile} working={working} onRole={(userId, role) => void act({ action: "setRole", userId, role })} onCreate={(account) => act({ action: "createUser", ...account }).then(Boolean)} onReset={(userId, password) => act({ action: "resetPassword", userId, password }).then(Boolean)} />}
       </section>
 
-      {checkoutOpen && selectedOrder && <CheckoutModal order={selectedOrder} items={selectedItems} settings={data.billingSettings} hasOpenShift={data.shifts.some((shift) => shift.status === "open")} working={working} onClose={() => setCheckoutOpen(false)} onApply={(values) => act({ action: "updateOrderCharges", orderId: selectedOrder.id, ...values }).then(Boolean)} onPay={async (values) => {
+      {checkoutOpen && selectedOrder && <CheckoutModal order={selectedOrder} items={selectedItems} settings={data.billingSettings} working={working} onClose={() => setCheckoutOpen(false)} onApply={(values) => act({ action: "updateOrderCharges", orderId: selectedOrder.id, ...values }).then(Boolean)} onPay={async (values) => {
         const paidOrder = selectedOrder;
         const paidItems = [...selectedItems];
         const result = await act({ action: "settleOrder", orderId: selectedOrder.id, ...values });
