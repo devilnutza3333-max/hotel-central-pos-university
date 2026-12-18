@@ -62,16 +62,14 @@ const openingDefinitions = [
   { key: "kitchen", label: "ครัวพร้อมรับงาน", detail: "ผู้ปฏิบัติงานครัว อุปกรณ์ และจอคิวพร้อมใช้งาน", icon: ChefHat },
   { key: "bar", label: "บาร์เครื่องดื่มพร้อม", detail: "ผู้ปฏิบัติงาน วัตถุดิบ และจอบาร์พร้อมใช้งาน", icon: Coffee },
   { key: "stock", label: "สต๊อกพร้อมขาย", detail: "ตรวจของขาด ของต่ำกว่าจุดสั่งซื้อ และรายการติดลบ", icon: PackageCheck },
-  { key: "cash", label: "เงินทอนและกะเงินสด", detail: "นับเงินทอนและเปิดกะแคชเชียร์ก่อนรับชำระ", icon: Banknote },
   { key: "printer", label: "เครื่องพิมพ์พร้อม", detail: "ทดสอบใบครัว ใบบาร์ และใบเสร็จ รวมถึงกระดาษ", icon: PrinterCheck },
 ] as const;
 
 const closingDefinitions = [
-  { key: "sales", label: "ตรวจยอดขายและเงินสด", detail: "ยอดรับชำระ เงินในลิ้นชัก และผลต่างต้องมีผู้ตรวจ", icon: Banknote },
+  { key: "sales", label: "ตรวจยอดขายและเงินสด", detail: "ตรวจรายรับจากรายงานยอดขายรายวันและตรวจเงินสดจริง", icon: Banknote },
   { key: "pending", label: "ไม่มีงานบริการค้าง", detail: "ตรวจออเดอร์ ครัว บาร์ เรียกพนักงาน และคิดเงิน", icon: ClipboardCheck },
   { key: "stock", label: "ตรวจสต๊อกปลายวัน", detail: "บันทึกของเสีย ของหมด และยอดวัตถุดิบสำคัญ", icon: PackageCheck },
   { key: "backup", label: "สำรองข้อมูลแล้ว", detail: "ตรวจ D1 Time Travel และดาวน์โหลดไฟล์สำรองเก็บภายนอก", icon: DatabaseBackup },
-  { key: "cash", label: "ปิดกะเงินสดแล้ว", detail: "บันทึกยอดจริง ผลต่าง หมายเหตุ และผู้อนุมัติ", icon: LockKeyhole },
   { key: "printer", label: "เคลียร์คิวเครื่องพิมพ์", detail: "ไม่มีงานพิมพ์ล้มเหลวหรือเอกสารที่ต้องพิมพ์ซ้ำ", icon: PrinterCheck },
 ] as const;
 
@@ -87,15 +85,13 @@ function suggestedChecks(type: OpeningClosingRunType, indicators: OpeningClosing
     kitchen: indicators.kitchenAssigned,
     bar: indicators.barAssigned,
     stock: indicators.activeInventoryItems > 0 && indicators.lowStockItems === 0,
-    cash: indicators.cashShiftOpen,
     printer: indicators.printerQueueFailures === 0,
   };
   return {
-    sales: !indicators.cashShiftOpen,
+    sales: true, // Human must confirm daily reconciliation; no shift is required.
     pending: indicators.openOrders === 0 && indicators.pendingProductionItems === 0 && indicators.unresolvedServiceRequests === 0,
     stock: indicators.lowStockItems === 0,
     backup: Boolean(indicators.lastBackupAt),
-    cash: !indicators.cashShiftOpen,
     printer: indicators.printerQueueFailures === 0,
   };
 }
