@@ -249,6 +249,7 @@ export default function PosApp({ signedInUser }: { signedInUser: { id: string; n
   const [checkoutOpen, setCheckoutOpen] = useState(false);
   const [operationsOpen, setOperationsOpen] = useState(false);
   const [receipt, setReceipt] = useState<{ order: Order; items: OrderItem[]; payments: Array<{ method: string; amount: number; status?: string; referenceCode?: string; receivedByName?: string; reversalReason?: string }> } | null>(null);
+  const [justPaidReceipt, setJustPaidReceipt] = useState(false);
   const sound = useNotificationSound();
   const soundPlayRef = useRef(sound.play);
   const snapshotRef = useRef<Snapshot | null>(null);
@@ -577,7 +578,7 @@ export default function PosApp({ signedInUser }: { signedInUser: { id: string; n
         {view === "costing" && management && <div className="content"><RecipeCostingPanel menus={data.menuAdmin} inventory={data.inventory} recipes={data.recipes} latestUnitCosts={latestUnitCostRecord} referenceUnitCosts={data.referenceUnitCosts} recipeMetadata={data.recipeMetadata} working={working} onAction={(body) => act(body).then(Boolean)} /></div>}
         {view === "inventory" && management && <InventoryManagement items={data.inventory} movements={data.movements} receipts={data.receipts} working={working} onAction={(body) => act(body).then(Boolean)} />}
         {view === "stock_count" && management && <StockCountPanel serviceDate={serviceDate} profileName={data.profile.name} canApprove={management} inventory={data.inventory} sessions={data.stockCountSessions} lines={data.stockCountLines} working={working} onAction={(body) => act(body).then(Boolean)} />}
-        {view === "finance" && canPay && <DailyFinancePanel payments={data.payments} orders={data.orders} settings={data.billingSettings} working={working} management={management} canRestore={data.profile.role === "instructor" || isSystemController} onAction={(body) => act(body).then(Boolean)} onOpenReceipt={(orderId) => { const order = data.orders.find((row) => row.id === orderId); if (order) setReceipt({ order, items: data.items.filter((item) => item.orderId === orderId), payments: data.payments.filter((payment) => payment.orderId === orderId) }); }} />}
+        {view === "finance" && canPay && <DailyFinancePanel payments={data.payments} orders={data.orders} settings={data.billingSettings} working={working} management={management} canRestore={data.profile.role === "instructor" || isSystemController} onAction={(body) => act(body).then(Boolean)} onOpenReceipt={(orderId) => { const order = data.orders.find((row) => row.id === orderId); if (order) { setJustPaidReceipt(false); setReceipt({ order, items: data.items.filter((item) => item.orderId === orderId), payments: data.payments.filter((payment) => payment.orderId === orderId) }); } }} />}
         {view === "audit" && management && <AuditPanel logs={data.logs} />}
         {view === "team" && canViewUsers && <Team users={data.users} current={data.profile} working={working} onRole={(userId, role) => void act({ action: "setRole", userId, role })} onCreate={(account) => act({ action: "createUser", ...account }).then(Boolean)} onReset={(userId, password) => act({ action: "resetPassword", userId, password }).then(Boolean)} />}
       </section>
@@ -588,12 +589,14 @@ export default function PosApp({ signedInUser }: { signedInUser: { id: string; n
         const result = await act({ action: "settleOrder", orderId: selectedOrder.id, ...values });
         if (!result) return false;
         setCheckoutOpen(false);
+        setJustPaidReceipt(true);
+        setView("tables");
         setReceipt({ order: { ...paidOrder, status: "paid", receiptNumber: result.receiptNumber ?? null, changeAmount: result.changeAmount ?? 0, amountTendered: Math.round(values.amountTendered * 100), paymentMethod: values.payments.map((row) => row.method).join("+"), closedAt: new Date().toISOString() }, items: paidItems, payments: values.payments.map((payment) => ({ method: payment.method, amount: Math.round(payment.amount * 100), status: "confirmed", referenceCode: result.paymentReference, receivedByName: result.receivedByName })) });
         setSelectedTable(null);
         return true;
       }} />}
       {operationsOpen && selectedOrder && <TableOperationsModal order={selectedOrder} items={selectedItems} tables={data.tables} activeOrders={activeOrders} working={working} canVoid={management} onClose={() => setOperationsOpen(false)} onAction={async (body) => { const ok = Boolean(await act(body)); if (ok && body.action === "voidOrder") setSelectedTable(null); return ok; }} />}
-      {receipt && <ReceiptModal order={receipt.order} items={receipt.items} payments={receipt.payments} settings={data.billingSettings} printerSettings={data.printerSettings} printJobs={data.printJobs.filter((job) => job.orderId === receipt.order.id && job.documentType === "receipt")} working={working} onRecordPrint={(values) => act({ action: "recordPrint", documentType: "receipt", orderId: receipt.order.id, ...values }).then(Boolean)} onClose={() => setReceipt(null)} />}
+      {receipt && <ReceiptModal justPaid={justPaidReceipt} order={receipt.order} items={receipt.items} payments={receipt.payments} settings={data.billingSettings} printerSettings={data.printerSettings} printJobs={data.printJobs.filter((job) => job.orderId === receipt.order.id && job.documentType === "receipt")} working={working} onRecordPrint={(values) => act({ action: "recordPrint", documentType: "receipt", orderId: receipt.order.id, ...values }).then(Boolean)} onClose={() => { setReceipt(null); if (justPaidReceipt) { setView("tables"); setSelectedTable(null); setJustPaidReceipt(false); } }} />}
 
       <nav className="mobile-nav">{nav.map(({ id, label, icon: Icon, badge }) => <button key={id} className={view === id ? "active" : ""} onClick={() => { setView(id); setSelectedTable(null); }}><span className="nav-icon-wrap"><Icon size={20}/>{Boolean(badge) && <b className="nav-count-badge">{badgeText(badge ?? 0)}</b>}</span><span>{label.split(" /")[0]}</span></button>)}</nav>
     </main>
