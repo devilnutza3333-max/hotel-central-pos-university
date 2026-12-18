@@ -27,5 +27,7 @@ jobs:
         run: node --test scripts/recipe-measures.test.mjs
       - name: Regression test Southern Sour Curry card quantities and stock unit mismatch
         run: node --test scripts/recipe-card-metadata.test.mjs scripts/recipe-stock-measures.test.mjs
+      - name: Test shift-free payment safeguards and Bangkok sales dates
+        run: node --test scripts/no-cash-shift.test.mjs scripts/sales-date.test.mjs
       - name: Typecheck POS source
         run: pnpm exec tsc --noEmit --pretty false
