@@ -1851,9 +1851,8 @@ export async function POST(request: Request) {
         if (paymentReference.length < 4) throw new Error("กรุณากรอกเลขอ้างอิงจากรายการพร้อมเพย์อย่างน้อย 4 ตัว");
       }
       const usesCash = payments.some((row) => row.method === "cash");
-      // Cashier checkout is independent of attendance/cash shifts.
-      // Keep a nullable historic shift reference for older reports.
-      const [shift] = await db.select({id:cashShifts.id}).from(cashShifts).where(eq(cashShifts.status, "open")).limit(1);
+      // New payments do not belong to any cash shift, even if an old one is still open.
+      // Historic cash-shift rows are retained unchanged for audit and reconciliations.
       const cashAmount = payments.filter((row) => row.method === "cash").reduce((sum, row) => sum + row.amount, 0);
       const amountTendered = usesCash ? Math.round(Number(body.amountTendered ?? cashAmount / 100) * 100) : order.total;
       if (!Number.isFinite(amountTendered) || amountTendered < cashAmount) throw new Error("เงินสดที่รับมาต้องไม่น้อยกว่ายอดเงินสด");
@@ -1881,7 +1880,7 @@ export async function POST(request: Request) {
       await db.insert(orderPayments).values(payments.map((payment) => ({
         id: id("pay"),
         orderId,
-        shiftId: shift?.id ?? null,
+        shiftId: null,
         method: payment.method,
         amount: payment.amount,
         status: "confirmed" as const,
@@ -1897,7 +1896,7 @@ export async function POST(request: Request) {
         changeAmount,
         receiptNumber: receipt,
         paidBy: profile.id,
-        shiftId: shift?.id ?? null,
+        shiftId: null,
         updatedAt: now,
         closedAt: now,
       }).where(eq(orders.id, orderId));
