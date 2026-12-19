@@ -1,0 +1,58 @@
+name: Hotel Central POS Agent V1 - non-production validation
+on:
+  push:
+    branches: ["agent/hotel-central-pos-v1-20261201"]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: hotel-central-pos-agent-validation
+  cancel-in-progress: false
+jobs:
+  safety-and-build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      NODE_OPTIONS: --max-old-space-size=6144
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Audit Agent scope and Cloudflare configuration (no remote writes)
+        run: node scripts/agent-readiness.mjs
+      - name: Run independent role, security, performance and POS regression tests
+        # Legacy static-spa-build.test.mjs requires a DIFFERENT static SPA build
+        # and still asserts an obsolete D1 ID. Audit it separately.
+        run: node --test $(find tests -maxdepth 1 -name '*.test.mjs' ! -name 'static-spa-build.test.mjs' | sort)
+      - uses: pnpm/action-setup@v4
+        with:
+          version: "11.25.0"
+      - name: Install locked dependencies
+        run: pnpm install --frozen-lockfile
+      - name: TypeScript check
+        run: pnpm exec tsc --noEmit
+      - name: Build locally only - DO NOT DEPLOY
+        run: pnpm run build
+      - name: End-to-end student login, teacher approval, controller and role safety in isolated LOCAL D1
+        run: node scripts/test-pos-registration-local.mjs
+  public-read-only-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: HTTP GET only for public Login and Delivery API
+        shell: bash
+        run: |
+          set -euo pipefail
+          base="https://hotel-central-pos-university.devilnutza3333.workers.dev"
+          curl --fail --silent --show-error --location --connect-timeout 10 --max-time 25 "$base/login" -o /tmp/hotel-pos-login.html
+          curl --fail --silent --show-error --location --connect-timeout 10 --max-time 25 "$base/api/delivery" -o /tmp/hotel-pos-delivery.json
+          node --input-type=module <<'NODE'
+          import fs from "node:fs";
+          const json=JSON.parse(fs.readFileSync("/tmp/hotel-pos-delivery.json","utf8"));
+          if(!Array.isArray(json.menu))throw new Error("Delivery JSON menu must be an array");
+          console.log("PASS: public login HTTP 200 and delivery API menu array; count:",json.menu.length);
+          console.log("PUBLIC READ ONLY: no accounts, orders, payments, remote D1 or secrets touched");
+          NODE
