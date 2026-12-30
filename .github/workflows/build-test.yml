@@ -31,5 +31,7 @@ jobs:
         run: node --test scripts/no-cash-shift.test.mjs scripts/sales-date.test.mjs
       - name: Payment success and receipt navigation regression
         run: node --test scripts/payment-success-receipt.test.mjs
+      - name: Order thumbnail summary regression
+        run: node --test scripts/order-thumbnails.test.mjs
       - name: Typecheck POS source
         run: pnpm exec tsc --noEmit --pretty false

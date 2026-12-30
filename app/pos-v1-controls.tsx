@@ -6,6 +6,7 @@ import { QRCodeSVG } from "qrcode.react";
 import DataProtectionPanel from "./data-protection-panel";
 import { buildPromptPayPayload, isValidPromptPayId, maskPromptPayId } from "./promptpay";
 import type { PrintJob, PrinterSettings } from "./printing-controls";
+import OrderItemThumbnail from "./order-item-thumbnail";
 
 export type CashShift = { id: string; openedBy: string; openingCash: number; status: "open" | "closed"; openedAt: string; closedBy: string | null; closedAt: string | null; expectedCash: number; closingCash: number; difference: number; note: string };
 export type CashMovement = { id: string; shiftId: string; type: "cash_in" | "cash_out"; amount: number; note: string; actorId: string; createdAt: string };
@@ -25,7 +26,7 @@ type BillOrder = {
   closedAt?: string | null;
 };
 
-type BillItem = { id: string; name: string; quantity: number; unitPrice: number; optionPrice: number; optionSummary: string; note: string; status: string };
+type BillItem = { id: string; menuItemId?: number; name: string; quantity: number; unitPrice: number; optionPrice: number; optionSummary: string; note: string; status: string };
 type Table = { id: number; number: number; status: string };
 type ActiveOrder = { id: string; tableId: number; orderNumber: string };
 
@@ -34,8 +35,8 @@ const dateTime = (value: string) => new Intl.DateTimeFormat("th-TH", { dateStyle
 const paymentLabels: Record<string, string> = { cash: "เงินสด", qr: "พร้อมเพย์", card: "บัตร (รายการเดิม)", transfer: "โอนเงิน (รายการเดิม)" };
 const activePaymentLabels: Record<string, string> = { cash: "เงินสด", qr: "พร้อมเพย์" };
 
-export function CheckoutModal({ order, items, settings, working, onClose, onApply, onPay }: {
-  order: BillOrder; items: BillItem[]; settings: { vatRate: number; serviceChargeRate: number; promptPayId: string; promptPayName: string }; working: boolean;
+export function CheckoutModal({ order, items, menuImages = [], settings, working, onClose, onApply, onPay }: {
+  order: BillOrder; items: BillItem[]; menuImages?: Array<{id:number;name:string;imageUrl:string|null}>; settings: { vatRate: number; serviceChargeRate: number; promptPayId: string; promptPayName: string }; working: boolean;
   onClose: () => void;
   onApply: (values: { discountType: string; discountValue: number; serviceChargeRate: number; vatRate: number }) => Promise<boolean>;
   onPay: (values: { payments: Array<{ method: string; amount: number }>; amountTendered: number; confirmed: boolean; paymentReference: string; confirmationNote: string }) => Promise<boolean>;
@@ -90,7 +91,7 @@ export function CheckoutModal({ order, items, settings, working, onClose, onAppl
     <section className="checkout-modal" role="dialog" aria-modal="true" aria-label="คิดเงิน">
       <header><div><p className="eyebrow">CHECKOUT</p><h2>คิดเงินโต๊ะ {order.tableId}</h2><small>{order.orderNumber}</small></div><button onClick={onClose}><X/></button></header>
       <div className="checkout-grid">
-        <section className="checkout-items"><h3>รายการอาหาร</h3>{items.map((item) => <div key={item.id}><span>{item.quantity}×</span><p>{item.name}{item.optionSummary && <small>{item.optionSummary}</small>}{item.note && <small>หมายเหตุ: {item.note}</small>}</p><b>{money((item.unitPrice + item.optionPrice) * item.quantity)}</b></div>)}</section>
+        <section className="checkout-items"><h3>รายการอาหาร</h3>{items.map((item) => <div key={item.id}><span>{item.quantity}×</span><OrderItemThumbnail name={item.name} src={menuImages.find(menu=>menu.id===item.menuItemId)?.imageUrl}/><p>{item.name}{item.optionSummary && <small>{item.optionSummary}</small>}{item.note && <small>หมายเหตุ: {item.note}</small>}</p><b>{money((item.unitPrice + item.optionPrice) * item.quantity)}</b></div>)}</section>
         <section className="charge-editor"><h3><Settings2/> ส่วนลดและภาษี</h3><div className="charge-fields"><label><span>ส่วนลด</span><select value={discountType} onChange={(event) => setDiscountType(event.target.value as typeof discountType)}><option value="none">ไม่มี</option><option value="percent">เปอร์เซ็นต์</option><option value="amount">จำนวนเงิน</option></select></label><label><span>{discountType === "percent" ? "% ส่วนลด" : "บาท"}</span><input type="number" min="0" max={discountType === "percent" ? 100 : undefined} step="0.01" value={discountValue} disabled={discountType === "none"} onChange={(event) => setDiscountValue(Number(event.target.value))}/></label><label><span>Service Charge %</span><input type="number" min="0" max="30" step="0.01" value={serviceRate} onChange={(event) => setServiceRate(Number(event.target.value))}/></label><label><span>VAT %</span><input type="number" min="0" max="30" step="0.01" value={vatRate} onChange={(event) => setVatRate(Number(event.target.value))}/></label></div><button className="secondary" disabled={working} onClick={() => void applyCharges()}><Calculator/> คำนวณยอดใหม่</button>
           <div className="bill-breakdown"><p><span>ยอดอาหาร</span><b>{money(order.subtotal)}</b></p><p className="discount"><span>ส่วนลด</span><b>-{money(order.discountAmount)}</b></p><p><span>ค่าบริการ</span><b>{money(order.serviceChargeAmount)}</b></p><p><span>VAT</span><b>{money(order.vatAmount)}</b></p><p className="grand-total"><span>ยอดสุทธิ</span><strong>{money(order.total)}</strong></p></div>
         </section>
